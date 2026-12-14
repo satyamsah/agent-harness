@@ -78,7 +78,7 @@ This workshop is derived from, and owes its structure to, two excellent articles
 originals and support the authors:
 
 - **Paolo Perrone** — *The Complete Guide to Agent Harnesses (With Code)* — the five enforcement
-  layers. Companion repo: [`github.com/paoloap-py/agent-harness-guide`](https://github.com/paoloap-py/agent-harness-guide)
+  layers.
 - **0s & 1s** — *Agentic Harness Engineering (02): The Orchestration Layer* — the CrewAI-based
   context / state / knowledge / memory model.
 
