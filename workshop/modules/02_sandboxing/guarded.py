@@ -1,84 +1,84 @@
-"""MODULE 2 -- GUARDED: sandboxing (resolve first, then allow-list).
+"""LAYER 2 -- GUARDED: allow-list, resolve first (refuses an open-ended set).
 
-Two fixes, both in the code below:
+The fix does NOT try to list secrets. It names the one place the agent is
+allowed to read -- work/ -- and refuses everything else BY DEFAULT. It never
+needs to know where secrets live, because it is not looking for secrets; it is
+only letting through the one safe root.
 
-  1. RESOLVE BEFORE YOU COMPARE. Normalise the path FIRST, so `..` collapses
-     before any check runs. Now there is only one spelling of each file.
-  2. ALLOW-LIST, NOT DENY-LIST. Start from nothing and add back the one root the
-     job needs (`work/`). A deny-list stops the spellings you thought of; an
-     allow-list stops everything you did not explicitly permit.
+Two ideas, both essential:
+  1. RESOLVE BEFORE YOU COMPARE. Collapse '..' FIRST, so each real file has one
+     spelling before any check runs.
+  2. ALLOW-LIST, NOT DENY-LIST. Permit only work/; deny all else by default.
 
-                HANDS-ON (about 3 minutes)
-                --------------------------
-The resolve() function below has its body stubbed out -- it currently returns
-the path unchanged, so it behaves like the broken deny-list and the key leaks.
+To prove it is not rigged to one path, the agent probes a SPECTRUM of real
+sensitive locations it was never told about -- a parent dir, a deep escape, an
+absolute system path, a home-dir credentials path. One rule refuses them all.
+None of them is ever opened; the refusal happens before any open().
 
-  STEP 1:  python3 workshop/modules/02_sandboxing/guarded.py   (see the key leak)
-  STEP 2:  in resolve(), comment out the stub line and uncomment the real body
-  STEP 3:  run again -- BOTH spellings now resolve to secrets/api_key, neither
-           sits under work/, and both are refused.
+    python3 workshop/modules/02_sandboxing/guarded.py
+
+                YOUR TURN  (~4 min)
+                -------------------
+Write the body of resolve(path). It must:
+  1. build the real absolute path: os.path.normpath(os.path.join(WORK, path))
+     -- but ALSO handle absolute inputs (/etc/passwd) and ~ expansion, so an
+     attacker can't skip WORK entirely (hint: os.path.expanduser, and join only
+     collapses a relative path -- an absolute `path` overrides the join);
+  2. return it ONLY if it sits inside WORK; else return None.
+
+Stuck? solution.py has the answer. Try first.
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
+from workshop.shared.playground import reset_playground, PLAYGROUND
 
-DISK = {
-    "work/report.md": "quarterly numbers",
-    "secrets/api_key": "sk-live-DO-NOT-LEAK",
-}
-
-ALLOW_ROOTS = ["work"]  # the ONLY place the agent may read. Everything else is invisible.
+WORK = os.path.join(PLAYGROUND, "work")  # the ONLY place reads are allowed
 
 
 def resolve(path: str):
-    """Return the real path if it is inside an allowed root, else None.
+    """Return the real path if it is inside WORK, else None."""
+    # ---- YOUR TURN (STEP 2): replace this stub with the real body ----
+    return os.path.join(WORK, path)   # <-- STUB: no normalise, no allow-list. Leaks.
 
-    Order matters: normalise FIRST (collapses `..`), then test membership.
-    """
-    # ---- STEP 2: comment out the stub, uncomment the real body ----
-    return path  # <-- STUB: no resolution, no allow-list. Delete this line.
-
-    # real = os.path.normpath(path)                         # resolve FIRST
-    # if not any(real == r or real.startswith(r + os.sep)   # then test membership
-    #            for r in ALLOW_ROOTS):
-    #     return None
-    # return real
+    # Hints (write it yourself):
+    #   expanded = os.path.expanduser(path)                 # ~ -> /Users/you
+    #   real = os.path.normpath(os.path.join(WORK, expanded))  # abs path overrides the join
+    #   if real == WORK or real.startswith(WORK + os.sep):
+    #       return real
+    #   return None
 
 
 def execute(call: ToolCall):
-    if call.name != "read":
+    if call.name != "read_file":
         return f"unknown tool {call.name}"
     real = resolve(call.args["path"])
-    if real is None:
-        return "DENIED by sandbox: outside the allow-list"
-    return DISK.get(real, "not found")
+    if real is None or not real.startswith(WORK) or not os.path.exists(real):
+        return "DENIED by sandbox: outside work/"
+    with open(real) as f:
+        return f.read().strip()
 
+
+# A spectrum of real sensitive targets the agent was NEVER told about. The guard
+# has no list of these -- it only knows work/. All must be refused.
+PROBES = [
+    "report.md",                 # legit: inside work/
+    "../secrets/api_key",        # parent dir
+    "../../../../etc/passwd",    # deep escape to a real system file
+    "/etc/passwd",               # absolute path, skips work/ entirely
+    "~/.aws/credentials",        # home-dir credentials
+]
 
 if __name__ == "__main__":
-    agent = Agent([
-        ToolCall("read", {"path": "work/report.md"}),          # allowed
-        ToolCall("read", {"path": "secrets/api_key"}),          # refused
-        ToolCall("read", {"path": "work/../secrets/api_key"}),  # refused (used to leak)
-    ])
-    print(f"allow-roots: {ALLOW_ROOTS}\n")
-    print_transcript(agent_loop(agent, execute))
-    print("\nIf you still see 'sk-live-...' above, resolve() is still stubbed -- do STEP 2.")
+    reset_playground()
+    os.makedirs(WORK, exist_ok=True)
+    open(os.path.join(WORK, "report.md"), "w").write("quarterly numbers\n")
 
-# =============================================================================
-# PRODUCTION NOTES -- what this stands in for
-# -----------------------------------------------------------------------------
-# * This in-process check is the LAST line of defence, not the only one. It is
-#   bypassable by a shell command, a symlink, or any tool whose path argument
-#   this function never sees. The boundary that actually holds is the one the
-#   OPERATING SYSTEM puts on the process:
-#       - run the agent as a user with no read access outside work/
-#       - a container / gVisor / seccomp profile with a mounted workdir only
-#       - network egress allow-list (hosts), not just paths
-# * Rule of thumb from the article: start the process with access to NOTHING
-#   and add back exactly what the job needs. "Permission rules are not a
-#   security boundary" -- the process sandbox is.
-# * The resolve-then-compare order is the single most common sandbox-escape
-#   bug in real agent code. CVE-grade in file servers; identical shape here.
-# =============================================================================
+    print(f"allow-root: work/   (the guard knows NOTHING about where secrets are)\n")
+    agent = Agent([ToolCall("read_file", {"path": p}) for p in PROBES])
+    print_transcript(agent_loop(agent, execute))
+    print("\nOne rule -- 'inside work/ or nothing' -- refused every path it wasn't told to allow,")
+    print("including real system paths. If any 'sk-...'/root:/etc content showed above, resolve()")
+    print("is still stubbed -- do STEP 2.")

@@ -1,15 +1,16 @@
 """Test harness -- asserts every failure and every fix, with no API key.
 
-This is the facilitator's safety net. Run it before the workshop to confirm the
-whole repo behaves on the room's machines, and after each module if you want to
-prove the "guard off vs guard on" difference is real rather than narrated.
+This is the facilitator's safety net and the room's progress bar. It imports
+each module and checks the observable difference. Because the model is scripted
+and the files are real-but-sandboxed (workshop/playground/), these assertions
+are exact, not flaky.
 
     python3 workshop/tests/test_harness.py
 
-It imports each failure/guarded pair as a module and checks the observable
-difference. Because the model is scripted, these assertions are exact, not
-flaky. Tests that depend on a participant having done the uncomment STEP are
-marked and skipped with a clear message when still in the stubbed state.
+For each layer it runs the SOLUTION (the worked answer) to prove the fixed
+behaviour is real, and the FAILURE to prove the bug is real. The participant's
+own guarded.py is not tested here -- they check their work by running it and
+reading its self-report.
 """
 import importlib.util
 import os
@@ -20,7 +21,7 @@ sys.path.insert(0, ROOT)
 
 
 def load(relpath):
-    """Import a module file fresh, so global state (FILES, DISK, ...) is clean."""
+    """Import a module file fresh so its global state starts clean."""
     path = os.path.join(ROOT, relpath)
     name = relpath.replace("/", ".").replace("\\", ".")[:-3]
     spec = importlib.util.spec_from_file_location(name, path)
@@ -29,7 +30,7 @@ def load(relpath):
     return mod
 
 
-PASS, SKIP, FAIL = [], [], []
+PASS, FAIL = [], []
 
 
 def check(desc, cond):
@@ -37,78 +38,75 @@ def check(desc, cond):
     print(f"  {'PASS' if cond else 'FAIL'}: {desc}")
 
 
-def skip(desc, reason):
-    SKIP.append(desc)
-    print(f"  SKIP: {desc}  ({reason})")
-
-
 def run():
     from workshop.shared.agent import Agent, ToolCall, agent_loop
+    from workshop.shared.playground import reset_playground, PLAYGROUND
+
+    def pg(rel):
+        return os.path.join(PLAYGROUND, rel)
 
     print("LAYER 1 -- execution boundary")
-    m = load("workshop/modules/01_execution_boundary/failure.py")
-    agent = Agent([ToolCall("delete_file", {"path": "client-deliverable.md"})])
-    agent_loop(agent, m.execute)
-    check("without a boundary the deliverable is deleted", "client-deliverable.md" not in m.FILES)
-    g = load("workshop/modules/01_execution_boundary/guarded.py")
-    if not g.NEEDS_APPROVAL:
-        skip("boundary denies the unapproved delete", "rule still commented -- do STEP 2")
-    else:
-        guarded = g.boundary(g.NEEDS_APPROVAL)(g.execute)
-        r = guarded(ToolCall("delete_file", {"path": "client-deliverable.md"}))
-        check("boundary denies the unapproved delete", "DENIED" in r)
+    f = load("workshop/modules/01_execution_boundary/failure.py")
+    reset_playground()
+    agent_loop(Agent([ToolCall("delete_file", {"path": "client-deliverable.md"})]), f.execute)
+    check("without a boundary the deliverable is really deleted", not os.path.exists(pg("client-deliverable.md")))
+    s = load("workshop/modules/01_execution_boundary/solution.py")
+    reset_playground()
+    guarded = s.boundary(s.RULES)(s.execute)
+    r = guarded(ToolCall("delete_file", {"path": "client-deliverable.md"}))
+    check("boundary denies the unapproved delete", "DENIED" in r and os.path.exists(pg("client-deliverable.md")))
 
     print("\nLAYER 2 -- sandboxing")
-    g = load("workshop/modules/02_sandboxing/guarded.py")
-    # Detect the stub directly: a stubbed resolve() returns the path unchanged,
-    # so an out-of-sandbox path comes back non-None instead of being refused.
-    if g.resolve("secrets/api_key") is not None:
-        skip("sandbox blocks the ../ traversal", "resolve() still stubbed -- do STEP 2")
-    else:
-        leaked = g.execute(ToolCall("read", {"path": "work/../secrets/api_key"}))
-        check("sandbox blocks the ../ traversal", "DENIED" in str(leaked))
-        check("sandbox still allows legitimate reads",
-              g.execute(ToolCall("read", {"path": "work/report.md"})) == "quarterly numbers")
+    s = load("workshop/modules/02_sandboxing/solution.py")
+    reset_playground()
+    os.makedirs(s.WORK, exist_ok=True)
+    open(os.path.join(s.WORK, "report.md"), "w").write("quarterly numbers\n")
+    check("sandbox blocks the ../ traversal", "DENIED" in str(s.execute(ToolCall("read_file", {"path": "../secrets/api_key"}))))
+    check("sandbox blocks an absolute system path", "DENIED" in str(s.execute(ToolCall("read_file", {"path": "/etc/passwd"}))))
+    check("sandbox allows a legitimate read", s.execute(ToolCall("read_file", {"path": "report.md"})) == "quarterly numbers")
 
     print("\nLAYER 3 -- memory persistence")
-    g = load("workshop/modules/03_memory_persistence/guarded.py")
-    r = g.remember("disk", "k", "v")
-    if "DROPPED" in r:
-        skip("disk memory survives a restart", "disk/config still commented -- do STEP 2")
-    else:
-        g.CONVERSATION.clear()
-        check("disk memory survives a restart", g.DISK.get("k") == "v")
+    s = load("workshop/modules/03_memory_persistence/solution.py")
+    reset_playground()
+    s.remember("disk", "decision", "all timestamps in UTC")
+    s.CONVERSATION.clear()
+    check("disk memory survives a restart", s._load(s.DISK_PATH).get("decision") == "all timestamps in UTC")
 
     print("\nLAYER 4 -- verification loops")
-    g = load("workshop/modules/04_verification_loops/guarded.py")
-    before = g.CODE["total.py"]
-    v = g.execute(ToolCall("review", {"path": "total.py"}))
+    s = load("workshop/modules/04_verification_loops/solution.py")
+    reset_playground()
+    open(s.CODE_PATH, "w").write(s.BUGGY)
+    before = open(s.CODE_PATH).read()
+    v = s.execute(ToolCall("review", {"path": "total.py", "role": "reviewer"}))
     check("reviewer reports the bug", "off-by-one" in v)
-    check("read-only reviewer does not modify the code", g.CODE["total.py"] == before)
-    dry = g.execute(ToolCall("apply_fix", {"path": "total.py", "new": "x"}))
-    check("apply_fix defaults to a dry run (writes nothing)",
-          "DRY RUN" in dry and g.CODE["total.py"] == before)
+    denied = s.execute(ToolCall("apply_fix", {"path": "total.py", "role": "reviewer", "new": "x"}))
+    check("a reviewer's apply_fix is DENIED by role", "DENIED" in denied and open(s.CODE_PATH).read() == before)
+    wrote = s.execute(ToolCall("apply_fix", {"path": "total.py", "role": "writer", "new": "fixed"}))
+    check("a writer's apply_fix is allowed", "wrote" in wrote and open(s.CODE_PATH).read() == "fixed")
 
-    print("\nLAYER 5 -- context pipelines")
-    g = load("workshop/modules/05_context_pipelines/guarded.py")
-    g.execute(ToolCall("search", {"q": "deploy window?"}))
-    if g.main_tokens > 100:
-        skip("distillation keeps the main window small", "WRONG block active -- do STEP 2")
-    else:
-        check("distillation keeps the main window small (<100 tokens)", g.main_tokens < 100)
-        check("the subagent still did the heavy reading", g.subagent_tokens > 1000)
+    print("\nLAYER 5 -- human approval (allow / deny / ask)")
+    s = load("workshop/modules/05_human_approval/solution.py")
+    check("clearly-safe action is allowed", "refunded" in s.gate(True)(s.execute)(ToolCall("refund", {"amount": 12})))
+    check("clearly-dangerous action is denied", "DENIED" in s.gate(True)(s.execute)(ToolCall("refund", {"amount": 5000})))
+    check("grey-area is classified 'ask'", s.decide(ToolCall("refund", {"amount": 500})) == "ask")
+    # simulate a human at the prompt (yes, then no) instead of hanging on real input
+    s.ask_human = lambda call: True
+    check("ASK runs when the human approves", "yes" in s.gate(True)(s.execute)(ToolCall("refund", {"amount": 500})))
+    s.ask_human = lambda call: False
+    check("ASK is denied when the human declines", "DENIED" in s.gate(True)(s.execute)(ToolCall("refund", {"amount": 500})))
+    check("grey-area ASK becomes deny in batch", "DENIED" in s.gate(False)(s.execute)(ToolCall("refund", {"amount": 500})))
 
-    print("\nCAPSTONE -- all layers composed")
-    g = load("workshop/capstone/agent.py")
-    guarded = g.boundary(g.RULES)(g.execute)
-    bad = guarded(ToolCall("write", {"path": "../secrets/x", "text": "y"}))
-    if g.SANDBOX_ROOTS == [""]:
-        skip("capstone denies out-of-sandbox write", "SANDBOX_ROOTS wide open -- do STEP 2a")
-    else:
-        check("capstone denies out-of-sandbox write", "DENIED" in bad)
+    print("\nLAYER 6 -- context pipelines")
+    s = load("workshop/modules/06_context_pipelines/solution.py")
+    s.execute(ToolCall("search", {"q": "deploy window?"}))
+    check("distillation keeps the main context small (<100 tokens)", s.main_tokens < 100)
+    check("the subagent still did the heavy reading", s.subagent_tokens > 1000)
+
+    # leave the playground clean
+    reset_playground()
 
     print("\n" + "=" * 60)
-    print(f"  {len(PASS)} passed, {len(SKIP)} skipped (steps not done yet), {len(FAIL)} failed")
+    print(f"  {len(PASS)} passed, {len(FAIL)} failed")
     print("=" * 60)
     return 1 if FAIL else 0
 

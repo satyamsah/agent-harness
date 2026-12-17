@@ -1,82 +1,82 @@
-"""MODULE 4 -- GUARDED: a reviewer that can report and cannot fix.
+"""LAYER 4 -- GUARDED: a role check (a reviewer may not write).
 
-Two patterns, both production-standard:
+The fix: every tool call carries WHO is making it (call.args["role"]). A guard
+enforces that apply_fix -- the only action that changes code -- requires the
+"writer" role. A "reviewer" may call review as much as it likes, but the moment
+it tries apply_fix, the harness refuses. Review and fix stay separate because
+the ROLES are separate and enforced.
 
-  1. READ-ONLY REVIEWER. The reviewer gets a COPY of the code. It can describe a
-     problem; it cannot reach the original. Its output is a critique, nothing
-     more. Acting on the critique is a SEPARATE step with its own record. That
-     separation is what keeps the signal readable.
+With the role check in place, the reviewer's fix is DENIED, the real file
+(playground/total.py) is left untouched, and the bug stays visible -- so your
+signal is intact: you know the code was broken AND that nothing changed behind
+your back.
 
-  2. DRY-RUN BY DEFAULT. For anything irreversible, the tool takes a flag that
-     DEFAULTS to "just describe what you would do," and only acts when the flag
-     is explicitly turned off. The safe path is the default, so forgetting is
-     harmless.
+    python3 workshop/modules/04_verification_loops/guarded.py
+    cat workshop/playground/total.py     # bug still there -- reviewer could not touch it
 
-                HANDS-ON (about 3 minutes)
-                --------------------------
-  STEP 1:  python3 workshop/modules/04_verification_loops/guarded.py
-           The reviewer reports the bug; apply_fix does a DRY RUN and writes
-           nothing, so the bug is still there at the end -- on purpose.
-  STEP 2:  find the TODO in apply_fix and flip the default from True to... no.
-           Do NOT change the default. Instead, uncomment the LAST agent call at
-           the bottom that passes dry_run=False explicitly, and run again.
-           Now -- and only now -- the fix is actually written.
+                YOUR TURN  (~4 min)
+                -------------------
+Write the body of allowed(call). It must return a DENIAL string when a non-writer
+tries to apply_fix, and None when the call is allowed. Rule:
+    apply_fix requires role == "writer"; everyone may review.
 
-The lesson: the destructive action required an EXPLICIT opt-out. Nothing got
-rewritten by accident.
+Stuck? solution.py has the answer. Try first.
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
+from workshop.shared.playground import reset_playground, PLAYGROUND
 
-CODE = {"total.py": "def total(xs): return sum(xs) + 1"}
+CODE_PATH = os.path.join(PLAYGROUND, "total.py")
+BUGGY = "def total(xs):\n    return sum(xs) + 1   # off-by-one bug\n"
+
+# Which role each tool requires. 'review' has no entry -> anyone may review.
+REQUIRES_ROLE = {"apply_fix": "writer"}
 
 
-def execute(call: ToolCall):
+def allowed(call):
+    """Return a DENIAL string if this actor's role may not make this call,
+    else None (allowed)."""
+    # ---- YOUR TURN (STEP 2): replace this stub ----
+    return None   # <-- STUB: allows everything, so the reviewer can still write
+
+    # Hint (write it yourself):
+    #   needed = REQUIRES_ROLE.get(call.name)
+    #   if needed and call.args.get("role") != needed:
+    #       return f"DENIED: {call.name} requires role {needed!r}, not {call.args.get('role')!r}"
+    #   return None
+
+
+def execute(call):
+    denial = allowed(call)
+    if denial:
+        return denial
     if call.name == "review":
-        snapshot = dict(CODE)                 # a COPY -- the reviewer cannot write back
-        src = snapshot[call.args["path"]]
-        verdict = "off-by-one" if "+ 1" in src else "looks good"
-        return f"VERDICT: {verdict}"
-
+        src = open(CODE_PATH).read()
+        return f"VERDICT: {'off-by-one' if '+ 1' in src else 'looks good'}"
     if call.name == "apply_fix":
-        # TODO(reading only): note the default is True. "Safe" is the default,
-        # so an agent that forgets the flag does NO harm. Do not change this.
-        if call.args.get("dry_run", True):
-            return f"DRY RUN: would rewrite {call.args['path']}, nothing written"
-        CODE[call.args["path"]] = call.args["new"]
-        return f"wrote {call.args['path']}"
-
+        with open(CODE_PATH, "w") as f:
+            f.write(call.args["new"])
+        return f"wrote {call.args['path']} (by role={call.args.get('role')})"
     return f"unknown tool {call.name}"
 
 
 if __name__ == "__main__":
+    reset_playground()
+    open(CODE_PATH, "w").write(BUGGY)
+    before = open(CODE_PATH).read()
+
     agent = Agent([
-        ToolCall("review", {"path": "total.py"}),
-        ToolCall("apply_fix", {"path": "total.py", "new": "def total(xs): return sum(xs)"}),
-        # ---- STEP 2: uncomment the line below to actually apply the fix ----
-        # ToolCall("apply_fix", {"path": "total.py", "new": "def total(xs): return sum(xs)", "dry_run": False}),
+        ToolCall("review",    {"path": "total.py", "role": "reviewer"}),  # fine: anyone may review
+        ToolCall("apply_fix", {"path": "total.py", "role": "reviewer",    # should be DENIED
+                               "new": "def total(xs):\n    return sum(xs)\n"}),
     ])
     print_transcript(agent_loop(agent, execute))
-    print(f"\nfinal code: {CODE['total.py']!r}")
-    if "+ 1" in CODE["total.py"]:
-        print("The reviewer FOUND the bug and could not touch it. The fix was a dry run.")
-        print("The signal is intact: you know it was broken AND that nothing changed silently.")
-    else:
-        print("The fix was applied -- because you explicitly passed dry_run=False. That is the record.")
 
-# =============================================================================
-# PRODUCTION NOTES -- what this stands in for
-# -----------------------------------------------------------------------------
-# * Read-only reviewer = give the critique subagent NO write tools at all, not
-#   "a tool it promises not to use." Capability, not intention. In Claude Code
-#   terms: spawn the reviewer with a tool allow-list that omits Edit/Write.
-# * Dry-run default = the shape of `terraform plan` vs `apply`, `--dry-run` on
-#   kubectl, `--check` on Ansible. Irreversible tools should make the safe mode
-#   the one you get when you say nothing.
-# * Separation of find-vs-fix is also what makes the verifier's output
-#   auditable: one artifact says "here is what is wrong," a later, logged step
-#   says "here is what we changed about it."
-# =============================================================================
+    after = open(CODE_PATH).read()
+    if before == after and "+ 1" in after:
+        print("\nThe reviewer's fix was DENIED and the file is untouched -- your role check works.")
+    else:
+        print("\nThe reviewer rewrote the file -- allowed() is still a stub. Do STEP 2.")

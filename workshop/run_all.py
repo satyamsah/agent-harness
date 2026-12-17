@@ -17,7 +17,8 @@ LAYERS = {
     "2": ("Sandboxing -- what it can reach", "modules/02_sandboxing"),
     "3": ("Memory persistence -- what survives a restart", "modules/03_memory_persistence"),
     "4": ("Verification loops -- who checks the work", "modules/04_verification_loops"),
-    "5": ("Context pipelines -- what it sees and what that costs", "modules/05_context_pipelines"),
+    "5": ("Human approval -- allow / deny / ask", "modules/05_human_approval"),
+    "6": ("Context pipelines -- what it sees and what that costs", "modules/06_context_pipelines"),
 }
 
 
@@ -50,14 +51,14 @@ def main():
     if "--layer" in args:
         run_layer(args[args.index("--layer") + 1])
         return
+    print("\n" + "=" * 70)
+    print("MODULE 0: What IS an agent harness? (build the concept first)")
+    print("=" * 70)
+    run("modules/00_what_is_a_harness/demo.py")
     for k in LAYERS:
         run_layer(k)
     print("\n" + "=" * 70)
-    print("ORCHESTRATION: context / state / knowledge / memory")
-    print("=" * 70)
-    run("orchestration/orchestration_demo.py")
-    print("\n" + "=" * 70)
-    print("CAPSTONE: all five layers + orchestration in one agent")
+    print("CAPSTONE: all six layers composed in one agent")
     print("=" * 70)
     run("capstone/agent.py")
 

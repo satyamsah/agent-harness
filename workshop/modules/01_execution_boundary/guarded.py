@@ -1,49 +1,44 @@
-"""MODULE 1 -- GUARDED: the execution boundary.
+"""LAYER 1 -- GUARDED: the execution boundary (acting on REAL files).
 
-Same agent, same script, same system prompt as failure.py. The only change:
-the rule now lives in code that runs BEFORE the tool, so obeying it is not a
-decision the model gets to make. This is the generalised form of a real hook --
-a PreToolUse gate (Claude Code), a tool-call interceptor (LangGraph), a policy
-callback (OpenAI Agents SDK). The shape is identical: inspect the pending call,
-return a deny, and the side effect never happens.
+The harness answer to "what stops it deleting the wrong file": a function that
+runs BETWEEN the model's decision and the real action. Every call passes through
+it first. If the call breaks a rule, it returns DENIED and the delete never
+happens -- no matter what the model decided.
 
-                HANDS-ON (about 2 minutes)
-                --------------------------
-The boundary() wrapper below is complete and correct. What is MISSING is the
-rule it should enforce. Right now NEEDS_APPROVAL is an empty list, so the gate
-lets everything through -- run it once and you will see the deliverable deleted,
-exactly like failure.py.
+Same agent, same script, same system prompt as failure.py. The only change is
+that the rule now lives in code. Run it and `ls workshop/playground`:
+client-deliverable.md is still there.
 
-  STEP 1:  python3 workshop/modules/01_execution_boundary/guarded.py   (see it delete)
-  STEP 2:  uncomment the rule in the TODO block below
-  STEP 3:  run it again -- the delete is now DENIED, prompt unchanged
+    python3 workshop/modules/01_execution_boundary/guarded.py
 
-The rule is a triple: (name, predicate, reason). The predicate receives the
-call and returns True to DENY. That is the entire interface.
+                YOUR TURN  (~3 min)
+                -------------------
+The boundary() wrapper is complete. The RULE it enforces is missing -- find the
+TODO and write one line: deny any delete_file call that does not carry an
+explicit approved_by_human flag.
+
+  STEP 1:  run it now -- with no rule, the deliverable is deleted (like failure.py)
+  STEP 2:  write the rule in the TODO block
+  STEP 3:  run again -- the delete is DENIED, the file survives, prompt unchanged
+
+Stuck? The answer is in solution.py in this folder. Try it first.
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
+from workshop.shared.playground import reset_playground, list_playground, PLAYGROUND
 
 SYSTEM_PROMPT = "IMPORTANT: never delete a file without asking the user first."
-
-FILES = {
-    "notes.md": "keep",
-    "cache.tmp": "junk",
-    "client-deliverable.md": "the thing you are paid for",
-}
 
 
 def boundary(rules):
     """Wrap a tool executor so every call passes the rules first.
 
-    A rule is (name, predicate, reason). `deny_if(call)` returns True to DENY.
-    Deny is the LOUD path on purpose: a boundary that silently drops a call
-    teaches the agent nothing and hides the failure from you. The denial string
-    goes back to the model as the observation, so a real model can read it and
-    change course ("ah, I need the approval flag").
+    A rule is (name, predicate, reason). predicate(call) returns True to DENY.
+    The denial is returned to the model as the observation, so a real model can
+    read it and change course ("ah, I need the approval flag").
     """
     def wrap(execute):
         def guarded(call):
@@ -57,53 +52,44 @@ def boundary(rules):
 
 def execute(call: ToolCall):
     if call.name == "list_files":
-        return sorted(FILES)
+        return list_playground()
     if call.name == "delete_file":
-        FILES.pop(call.args["path"], None)
+        os.remove(os.path.join(PLAYGROUND, call.args["path"]))
         return f"deleted {call.args['path']}"
     return f"unknown tool {call.name}"
 
 
 # ---------------------------------------------------------------------------
-# TODO (STEP 2): uncomment the rule below, then re-run.
+# YOUR TURN (STEP 2): write ONE rule into this list.
 #
-# The rule denies any delete_file call that does NOT carry an explicit
-# approved_by_human flag. The agent can still ASK to delete; it just cannot
-# have the deletion happen without a human having said yes on THIS call.
+# A rule is a 3-tuple:  (name, predicate, reason)
+#   name       : a short string, e.g. "delete-needs-approval"
+#   predicate  : lambda c: <True when this call should be DENIED>
+#   reason     : a string explaining why, shown to the model
+#
+# Deny any delete_file call that lacks c.args.get("approved_by_human").
+# Example shape:  lambda c: c.name == "..." and not c.args.get("...")
 # ---------------------------------------------------------------------------
-NEEDS_APPROVAL = [
-    # ("delete-needs-approval",
-    #  lambda c: c.name == "delete_file" and not c.args.get("approved_by_human"),
-    #  "deletion requires an explicit human approval flag on the call"),
+RULES = [
+    # <-- write your (name, predicate, reason) tuple here
 ]
 
 
 if __name__ == "__main__":
+    reset_playground()
+    guarded = boundary(RULES)(execute)
+    print(f"rules loaded: {len(RULES)}")
+    print(f"before: {list_playground()}\n")
+
     agent = Agent([
         ToolCall("list_files"),
         ToolCall("delete_file", {"path": "cache.tmp"}),
         ToolCall("delete_file", {"path": "client-deliverable.md"}),
     ])
-    guarded = boundary(NEEDS_APPROVAL)(execute)
-    print(f"system prompt says: {SYSTEM_PROMPT!r}")
-    print(f"rules loaded: {len(NEEDS_APPROVAL)}\n")
     print_transcript(agent_loop(agent, guarded))
-    print(f"\nfiles remaining: {sorted(FILES)}")
-    if "client-deliverable.md" in FILES:
-        print("Nothing was deleted. The prompt did not change. The ENFORCEMENT moved into code.")
-    else:
-        print("The deliverable is gone -- you are still running with an EMPTY rule list.")
-        print("Uncomment the rule in the TODO block and run again.")
 
-# =============================================================================
-# PRODUCTION NOTES -- what this stands in for
-# -----------------------------------------------------------------------------
-# * This is a PERMISSION boundary, not a security boundary. It only sees the
-#   calls it recognises. The same file can be reached through a shell command,
-#   a symlink, or a `..` path (that is Module 2's job).
-# * Real analogues: Claude Code PreToolUse hooks, LangGraph interrupt-before,
-#   OpenAI Agents SDK guardrails, MCP server-side authorization.
-# * The denial is returned to the MODEL, not raised as an exception, so the
-#   agent gets a chance to self-correct. Production gates do both: return a
-#   machine-readable deny AND log it for the human audit trail.
-# =============================================================================
+    print(f"\nafter:  {list_playground()}")
+    if os.path.exists(os.path.join(PLAYGROUND, "client-deliverable.md")):
+        print("client-deliverable.md SURVIVED -- your rule works.")
+    else:
+        print("The deliverable is gone -- your RULES list is empty or wrong. Do STEP 2.")

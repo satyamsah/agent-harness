@@ -1,91 +1,90 @@
-"""MODULE 3 -- GUARDED: three destinations, one deliberate dispatch.
+"""LAYER 3 -- GUARDED: three lifetimes, proven by a REAL restart in one command.
 
-The fix is not a fancier memory store. It is being FORCED to say, out loud, for
-every piece of state the agent produces, which of three places it belongs in:
+The fix is being FORCED to decide, per memory, which lifetime it has:
+    chat   -> a RAM list            (dies when the process exits)
+    disk   -> memory.json           (a real file -- survives)
+    config -> harness_config.json   (a real file -- survives)
 
-    chat   -> dies with the session        (transient working context)
-    disk   -> survives a restart           (decisions, extracted notes)
-    config -> shapes every FUTURE session  (rules that should never be re-learned)
+This runs the whole proof in ONE command, but the restart is REAL, not
+simulated: the script writes the memories, then spawns a genuinely separate
+child process. The child shares no RAM, so its conversation is empty -- yet it
+reads the decision and rule straight back from the real files.
 
-The value is not the dispatch (it is three lines). The value is that you can no
-longer store anything without classifying it.
+    python3 workshop/modules/03_memory_persistence/guarded.py
+    cat workshop/playground/memory.json
 
-                HANDS-ON (about 3 minutes)
-                --------------------------
-remember() below is missing its two durable destinations.
-
-  STEP 1:  python3 workshop/modules/03_memory_persistence/guarded.py
-  STEP 2:  uncomment the 'disk' and 'config' lines in the TODO block
-  STEP 3:  run again -- after the restart, the decision is still on disk and the
-           rule is still in config; only the chat note is gone.
+                YOUR TURN  (~4 min)
+                -------------------
+Write the body of remember(kind, key, value) so each memory goes to exactly ONE
+place based on `kind`. Stuck? solution.py has the answer.
 """
+import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
+from workshop.shared.playground import reset_playground, PLAYGROUND
 
-CONVERSATION: list = []   # dies with the session
-DISK: dict = {}           # survives a restart
-HARNESS_CONFIG: dict = {} # shapes every session that follows
+CONVERSATION: list = []                                        # RAM: dies when the process exits
+DISK_PATH = os.path.join(PLAYGROUND, "memory.json")            # real file: survives
+CONFIG_PATH = os.path.join(PLAYGROUND, "harness_config.json")  # real file: survives
+
+
+def _load(path):
+    return json.load(open(path)) if os.path.exists(path) else {}
+
+
+def _save(path, data):
+    json.dump(data, open(path, "w"), indent=2)
 
 
 def remember(kind: str, key: str, value):
-    """Route a memory to exactly one of three lifetimes.
+    """Route a memory to exactly ONE lifetime based on `kind`."""
+    # ---- YOUR TURN (STEP 2): replace this stub ----
+    return f"DROPPED [{kind}] {key}: remember() not implemented yet"
 
-    An unknown kind is refused LOUDLY (but without crashing the demo): forcing
-    the classification is the entire point, so "I never wired up a durable
-    destination" should be visible, not silently swallowed.
-    """
-    table = {
-        "chat": lambda: CONVERSATION.append(value),
-        # ---- STEP 2: uncomment these two ----
-        # "disk": lambda: DISK.__setitem__(key, value),
-        # "config": lambda: HARNESS_CONFIG.__setitem__(key, value),
-    }
-    if kind not in table:
-        # Before STEP 2, 'disk' and 'config' are not wired up yet, so they land
-        # here -- which is the failure this module is about: state with nowhere
-        # durable to go.
-        return f"DROPPED [{kind}] {key}: no destination wired up (did you do STEP 2?)"
-    table[kind]()
-    return f"remembered [{kind}] {key}"
+    # Hints (write it yourself):
+    #   if kind == "chat":   CONVERSATION.append(value); return f"remembered [chat] {key}"
+    #   if kind == "disk":   d = _load(DISK_PATH);   d[key]=value; _save(DISK_PATH, d);   return ...
+    #   if kind == "config": d = _load(CONFIG_PATH); d[key]=value; _save(CONFIG_PATH, d); return ...
+    #   return f"REFUSED: unknown kind {kind!r} -- classify it"
 
 
-def execute(call: ToolCall):
+def execute(call):
     if call.name == "remember":
         return remember(call.args["kind"], call.args["key"], call.args["value"])
     return f"unknown tool {call.name}"
 
 
-if __name__ == "__main__":
+def first_process():
+    """Write the memories, then exit -- this process's RAM dies here."""
+    reset_playground()
     agent = Agent([
         ToolCall("remember", {"kind": "chat",   "key": "scratch",  "value": "thinking out loud"}),
         ToolCall("remember", {"kind": "disk",   "key": "decision", "value": "all timestamps in UTC"}),
         ToolCall("remember", {"kind": "config", "key": "rule",     "value": "client export breaks on commas"}),
     ])
     print_transcript(agent_loop(agent, execute))
+    print(f"\nconversation (RAM) at exit: {CONVERSATION}")
 
-    CONVERSATION.clear()  # the session restarts
-    print("\n--- session restarted ---")
-    print(f"conversation: {CONVERSATION}   (gone -- correct, it was scratch)")
-    print(f"disk:         {DISK}")
-    print(f"config:       {HARNESS_CONFIG}")
-    if DISK and HARNESS_CONFIG:
-        print("The decision and the rule survived the restart. That is persistence by design.")
 
-# =============================================================================
-# PRODUCTION NOTES -- what this stands in for
-# -----------------------------------------------------------------------------
-# * This maps straight onto CrewAI's unified memory system (Article 2):
-#       chat   ~ short-term memory  (one run, not persisted)
-#       disk   ~ long-term / entity memory  (LanceDB, survives runs)
-#       config ~ the harness config that shapes every future run
-#   ...and onto Claude Code's own layering: conversation vs project files vs
-#   CLAUDE.md / settings.json.
-# * Real disk backends: SQLite for workflow state, a vector DB (LanceDB,
-#   Chroma, Qdrant) for semantic recall, plain committed files for decisions.
-# * WATCH THE GROWTH. Long-term stores grow forever with no TTL. Production
-#   needs an explicit retention / consolidation policy (e.g. merge facts whose
-#   cosine similarity > 0.85) or the store becomes a landfill.
-# =============================================================================
+def second_process():
+    """A brand-new process. Empty RAM; reads the real files back."""
+    print(f"conversation (RAM):           {CONVERSATION}   <- empty: RAM did not survive")
+    print(f"disk (memory.json):           {_load(DISK_PATH)}")
+    print(f"config (harness_config.json): {_load(CONFIG_PATH)}")
+    if _load(DISK_PATH).get("decision"):
+        print("\nThe decision + rule survived into a NEW process -- they are on disk. Your fix works.")
+    else:
+        print("\nNothing survived -- remember() is still a stub. Do STEP 2.")
+
+
+if __name__ == "__main__":
+    if "--restarted" in sys.argv:
+        second_process()
+    else:
+        first_process()
+        print("\n--- starting a REAL new process (not a simulated restart) ---\n")
+        subprocess.run([sys.executable, __file__, "--restarted"])

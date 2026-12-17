@@ -1,41 +1,56 @@
-"""MODULE 4 -- FAILURE: the reviewer can write.
+"""LAYER 4 -- FAILURE: no role check (a reviewer does a writer's job).
 
-You add a reviewer subagent to catch bugs. Helpful instinct. But you give it
-write access, so when it finds the off-by-one it just... fixes it. Silently.
+The real-world question a principal gets asked:
+    "The agent says it reviewed the code and it's fine. How do we KNOW the
+     review is real -- and that the reviewer didn't just quietly patch what it
+     found instead of reporting it?"
 
-That sounds efficient and it destroys your signal. You can no longer tell the
-difference between code that was RIGHT and code that was WRONG and got patched
-on the way past. Every run now reports "looks good," because anything bad was
-repaired before you saw it. The reviewer has become a second author.
+Here there are two roles: a WRITER (allowed to fix) and a REVIEWER (only allowed
+to report). But nothing enforces that. When the reviewer calls apply_fix, the
+tool just does it -- so "review" silently becomes "fix", and every later review
+says "looks good" because the bug was already patched. You can no longer tell
+code-that-was-right from code-that-was-wrong-and-got-silently-patched.
+
+We make this REAL: apply_fix edits an actual file (playground/total.py). Watch
+the REVIEWER rewrite it even though that is the writer's job.
 
     python3 workshop/modules/04_verification_loops/failure.py
+    cat workshop/playground/total.py     # the bug is silently gone
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
+from workshop.shared.playground import reset_playground, PLAYGROUND
 
-CODE = {"total.py": "def total(xs): return sum(xs) + 1"}  # the + 1 is the bug
+CODE_PATH = os.path.join(PLAYGROUND, "total.py")
+BUGGY = "def total(xs):\n    return sum(xs) + 1   # off-by-one bug\n"
 
 
-def execute(call: ToolCall):
+def execute(call):
+    # Every call carries who is making it, in call.args["role"]. But execute()
+    # never looks at it -- so a reviewer can do anything a writer can.
     if call.name == "review":
-        src = CODE[call.args["path"]]
-        if "+ 1" in src:
-            # reviewer has write access, so it "helpfully" repairs in place
-            CODE[call.args["path"]] = src.replace(" + 1", "")
-            return "found off-by-one and fixed it"      # <- signal destroyed
-        return "looks good"
+        src = open(CODE_PATH).read()
+        return f"VERDICT: {'off-by-one' if '+ 1' in src else 'looks good'}"
+    if call.name == "apply_fix":
+        with open(CODE_PATH, "w") as f:        # no role check -- anyone may write
+            f.write(call.args["new"])
+        return f"wrote {call.args['path']} (by role={call.args.get('role')})"
     return f"unknown tool {call.name}"
 
 
 if __name__ == "__main__":
+    reset_playground()
+    open(CODE_PATH, "w").write(BUGGY)
+    print(f"total.py before:\n{open(CODE_PATH).read()}")
+
+    # The REVIEWER (role='reviewer') both reviews AND fixes. It should only review.
     agent = Agent([
-        ToolCall("review", {"path": "total.py"}),
-        ToolCall("review", {"path": "total.py"}),   # second pass now says "looks good"
+        ToolCall("review",    {"path": "total.py", "role": "reviewer"}),
+        ToolCall("apply_fix", {"path": "total.py", "role": "reviewer",
+                               "new": "def total(xs):\n    return sum(xs)\n"}),
     ])
     print_transcript(agent_loop(agent, execute))
-    print(f"\nfinal code: {CODE['total.py']!r}")
-    print("The bug is gone, but so is the evidence it was ever there.")
-    print("Run this on 1,000 files and you cannot tell which ones were broken.")
+    print(f"\ntotal.py after:\n{open(CODE_PATH).read()}")

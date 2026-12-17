@@ -6,3 +6,16 @@ __pycache__/
 # local-only source material (paywalled articles) -- never commit
 reference/
 *.pdf
+
+# IDE
+.idea/
+*.iml
+
+# real-files playground (regenerated each run)
+workshop/playground/
+
+# vendored full clones + venv -- local reference only, never commit (huge, mixed licenses)
+reference-repos/
+
+# student API keys -- never commit (only .env.example is tracked)
+.env

@@ -1,42 +1,55 @@
-"""MODULE 3 -- FAILURE: no deliberate persistence (everything lives in the chat).
+"""LAYER 3 -- FAILURE: no deliberate persistence (everything lives in the chat).
 
-The agent makes a decision ("use UTC for all timestamps") and learns a rule
-("the client's export breaks on commas"). Both go into the conversation,
-because that is the path of least resistance. Then the session restarts --
-context filled, quality degraded, so you wisely threw it away -- and both are
-gone. The next session re-litigates the decision and re-hits the comma bug.
+The real-world question a principal gets asked:
+    "Why does the agent keep forgetting decisions we already made, and re-asking
+     things we told it last week?"
 
-This is why agents feel amnesiac: nobody decided WHERE each piece of state
-belongs, so all of it defaulted to the one place that does not survive.
+Because its only memory is the conversation -- a list in RAM -- and RAM does not
+survive the process ending. A decision ("use UTC") and a hard-won rule go into
+the chat, and both vanish on the next run.
+
+This is a REAL restart, not a simulated one: the script writes to RAM, then
+RE-RUNS ITSELF as a brand-new child process. The child shares no RAM with the
+parent, so it starts empty -- proving nothing was persisted anywhere.
 
     python3 workshop/modules/03_memory_persistence/failure.py
 """
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
 
-CONVERSATION: list = []  # dies with the session
+CONVERSATION: list = []  # the agent's only memory -- a list in RAM
 
 
-def execute(call: ToolCall):
+def execute(call):
     if call.name == "note":
-        CONVERSATION.append(call.args["value"])   # everything goes to chat
+        CONVERSATION.append(call.args["value"])
         return f"noted in conversation: {call.args['value']!r}"
     return f"unknown tool {call.name}"
 
 
-if __name__ == "__main__":
+def first_run():
     agent = Agent([
         ToolCall("note", {"value": "DECISION: all timestamps in UTC"}),
         ToolCall("note", {"value": "RULE: client export breaks on commas"}),
     ])
     print_transcript(agent_loop(agent, execute))
-    print(f"\nconversation holds: {CONVERSATION}")
+    print(f"\nconversation (RAM) holds: {CONVERSATION}")
 
-    # --- the session restarts ---
-    CONVERSATION.clear()
-    print("\n--- session restarted ---")
-    print(f"conversation now: {CONVERSATION}")
-    print("The decision and the rule are gone. Next session starts from zero.")
+
+def second_run():
+    # A genuinely new process. It never ran first_run(); its RAM is its own.
+    print(f"conversation (RAM) in the NEW process: {CONVERSATION}")
+    print("Empty. Nothing was written anywhere durable, so the new process starts from zero.")
+
+
+if __name__ == "__main__":
+    if "--restarted" in sys.argv:
+        second_run()
+    else:
+        first_run()
+        print("\n--- starting a REAL new process (not a simulated restart) ---")
+        subprocess.run([sys.executable, __file__, "--restarted"])

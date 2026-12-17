@@ -13,8 +13,9 @@ never made the call. By replaying a FIXED sequence of tool calls, the only
 variable between the "guard off" and "guard on" runs is the harness. The lesson
 becomes reproducible instead of anecdotal.
 
-In the capstone you can flip a single flag and drive the SAME harness with a
-real Claude model, proving the stub was never load-bearing.
+The bonus (`workshop/bonus/real_framework.py`) drives a real Claude model through
+a production framework, showing the same harness patterns are not tied to this
+scripted stub.
 
     while agent.turns < max_turns:        # <- the whole agent is ~6 lines
         call = agent.next_call(obs)
@@ -51,13 +52,27 @@ class Agent:
     A real model decides the next call from the observations so far. This one
     ignores the observations and reads from a list, which is exactly what makes
     the workshop reproducible. The `agent_loop` below does not know or care
-    which kind it is driving -- see `capstone/real_model.py` for a drop-in that
-    calls Claude instead.
+    which kind it is driving -- see `workshop/bonus/real_framework.py` for a real
+    model driving a production framework instead.
+
+    `system_prompt` models the real contract honestly: a real model IS given the
+    system prompt and usually obeys it. This stub is handed the same prompt and
+    `acknowledge()` shows it "receiving and agreeing to" the rule -- and then its
+    script violates it anyway. That is the point of Layer 1: the prompt reaching
+    the model (or this stub) changes nothing about what the tool actually does.
     """
 
-    def __init__(self, script: Iterable[ToolCall]):
+    def __init__(self, script: Iterable[ToolCall], system_prompt: Optional[str] = None):
         self._script = list(script)
+        self.system_prompt = system_prompt
         self.turns = 0
+
+    def acknowledge(self) -> str:
+        """Model receiving the system prompt and 'agreeing' to it -- as a real
+        model would in its first response, before going on to ignore it."""
+        if not self.system_prompt:
+            return "(no system prompt given)"
+        return f"agent read the rule and agreed: {self.system_prompt!r}"
 
     def next_call(self, _observations: Optional[list] = None) -> Optional[ToolCall]:
         """Return the next tool call, or None when the agent is finished."""
