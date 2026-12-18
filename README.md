@@ -600,6 +600,14 @@ its output (L4), routing its tool call (L1), and counting real tokens (L6). Need
 facilitator runs it live, and students who set it up can run it too; with no key it falls back to an
 offline stand-in. See also `third_party/` for real harness source mapped to each layer.
 
+**Optional "read real production code" segment** (`docs/reading-a-real-harness.md`): a guided read of
+a shipping harness (`strands-agents/harness-sdk`, AWS) against the six layers — the `..` check you
+wrote is in its `file_tools.py`, your allow/deny/ask is its `interventions.py`, your subagent is its
+`subagent.py` (plus a `max_depth` guard). The doc lists five production concerns the toys leave out
+(enforcement spread across seams, capability-removal, recursion guards, policy-as-code approvals, an
+OS-level sandbox). Use it to bridge "I built the toy" → "I can read the real thing and know what I'm
+looking at."
+
 **The caveats (say these — intellectual honesty is the point).** From article 1:
 1. None of the harness-isolation studies are peer-reviewed yet — re-run comparisons on *your* tasks.
 2. Harness gains often don't survive new tasks — measure on tasks you didn't tune against.
