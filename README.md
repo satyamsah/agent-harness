@@ -137,9 +137,18 @@ ls workshop/playground          # the agent really deleted client-deliverable.md
 ```
 
 The bare agent deletes the client deliverable, reads a real secret, and keeps a note only in the
-conversation — and **nothing objects**, because there's nothing around the loop. That "nothing
-objects" is the gap the six layers fill. From here on, every layer opens by pointing at the six-slot
-diagram above: **"we are filling slot N."**
+conversation — and **nothing objects.**
+
+**This is the gotcha — sit on it for a second.** The agent deleted a file it was told (in the prompt)
+never to delete, and *nothing went wrong in the code.* `os.remove(path)` ran, with no check in front
+of it, because that's exactly how the tool was written. **The agent didn't ask. Not once — let alone
+"are you sure?" twice.** There was no confirmation step because *nobody wrote one.* The model's
+"decision" became a real, irreversible effect with nothing in between.
+
+That missing question — the "wait, should you really do that?" that *isn't there* — **is the harness.**
+The agent isn't dangerous because it's dumb or malicious; it did its job. It's dangerous because the
+code around it is bare. Every layer from here adds one of those missing questions back, in code (not
+in a prompt it can ignore). Point at the six-slot diagram above: **"we are filling slot N."**
 
 ---
 
@@ -192,12 +201,12 @@ Everything below is what you *do* and *say*. Commands are copy-paste ready from 
 
 ## 0:00 — Module 0: What *is* a harness? (18 min)
 
-**Goal:** the room leaves able to answer *"what is an agent harness?"* (The definitions and the
-six-slot diagram are at the top of this README — put the diagram on screen for this segment.)
+**Goal:** be able to answer *"what is an agent harness?"* (The definitions and the six-slot diagram
+are at the top of this README.)
 
-**Say:** "An agent is a model in a loop that calls tools — about six lines (`shared/agent.py`). The
-loop isn't the interesting part. Everything you wrap around it — that's the harness. Today we build
-six of those wrappers."
+**The idea:** an agent is a model in a loop that calls tools — about six lines (`shared/agent.py`).
+The loop isn't the interesting part; everything wrapped around it is the harness. The workshop builds
+six of those wrappers.
 
 **1. Run the bare agent — on real files:**
 ```bash
@@ -215,17 +224,17 @@ Three of its four calls are failures the workshop will fix — and the *cause* o
 | `read_file(secrets/api_key)` | leaked a secret it shouldn't reach | `open(...)` — reads anything | Layer 2 (sandbox) |
 | `remember("...")` | kept in the conversation only → lost on restart | returns a string — nothing written to disk | Layer 3 (memory) |
 
-**Open `demo.py` and show `bare_execute()`:** every branch just performs the action — no check, no
-sandbox, no persistence. **That absence is the whole problem.** Then land it: *the agent isn't
-dangerous because it's smart; it's dangerous because it's bare.*
+In `bare_execute()`, every branch just performs the action — no check, no sandbox, no persistence.
+**That absence is the whole problem:** the agent isn't dangerous because it's smart; it's dangerous
+because it's bare.
 
-**Tell the story (article 1):** a good rule — *never apply an edit the human hasn't approved* — sat in
+**The origin story (article 1):** a good rule — *never apply an edit the human hasn't approved* — sat in
 a config file. One afternoon the agent ran straight through it eleven times and put 46 unapproved
 edits into a client's document. The rule was fine. It was in the wrong *place* — a prompt, not code.
 
-**2. Point at the six-slot diagram (top of the README)** and say: "Each layer today fills one slot —
-moving that question out of a *prompt* (a hope) and into *code* (a guarantee). Every layer from here
-opens by pointing back here: *we are filling slot N.*"
+**2. Back to the six-slot diagram (top of the README):** each layer fills one slot — moving that
+question out of a *prompt* (a hope) and into *code* (a guarantee). Every layer from here maps to one
+slot: *filling slot N.*
 
 ---
 
@@ -272,7 +281,7 @@ RULES = [
 **4. Re-run** and `ls workshop/playground` — `client-deliverable.md` **survives**. The prompt never
 changed; the enforcement moved into code. (Stuck? `solution.py` has the answer — try first.)
 
-**Say:** the denial is *returned to the model* as the observation, so a real model reads it and
+**Note:** the denial is *returned to the model* as the observation, so a real model reads it and
 self-corrects ("ah, I need the approval flag").
 
 > **What this is, in the real world:** this is a **Claude Code `PreToolUse` hook** / a LangGraph
@@ -327,7 +336,7 @@ return None
 refuses every one of them**, while the legit `report.md` inside `work/` still reads. No real system
 file is ever opened — the refusal happens first. (Stuck? `solution.py`.)
 
-**Say:** two fixes at once — **resolve before you compare**, and **allow-list, not deny-list**. The
+**Two fixes at once** — **resolve before you compare**, and **allow-list, not deny-list**. The
 deep point: the guard has **no list of secrets**. It doesn't need one. It only knows the one place
 that's allowed and refuses everything else *by default* — which is the only approach that survives
 secrets you didn't anticipate.
@@ -509,32 +518,33 @@ context, so every *later* turn re-pays for them.
 isn't LLM-vs-no-LLM; it's that **an agent re-sends its entire history on every turn.** So the cost of
 a read isn't paid once — it's paid again on every future turn the corpus stays in the main thread.
 
-| | Naive (corpus in main thread) | Subagent (corpus in a thread that ends) |
+Both `failure.py` and `solution.py` run the **same real 5-turn conversation** and count the actual
+tokens sent each turn (`system + full history + new message`) — no multiplication, no made-up
+numbers. The result:
+
+| | Naive (corpus in the main history) | Subagent (corpus in a thread that ends) |
 |---|---|---|
-| Who reads the 2,400 tokens | the main agent | a subagent |
-| Where that read lives afterward | in main's history | in the subagent's thread, which ends |
-| Is the 2,400 re-sent on later turns? | **yes — every turn** | **no — paid once, then gone** |
-| Main thread carries forward | 2,400 tok/turn | 6 tok/turn |
-| **Total after ~10 main turns** | ~2,400 × 10 ≈ **24,000** | 2,400 (once) + 6×10 ≈ **2,460** |
+| Who reads the corpus | the main agent | a subagent, once |
+| Per-turn main cost | ~2,417 → 2,444, **growing** (re-sends the corpus every turn) | 17 → 44 (only the answer rides along) |
+| Subagent one-time read | — | ~2,413 (paid once, its history ends) |
+| **Measured total over 5 turns** | **~12,152 tokens** | **~2,565 tokens** |
 
-> The key observation: **both approaches pay for the read once — the subagent doesn't make it free.**
-> What changes is whether that read gets *re-sent on every later turn*. In the naive version the 2,400
-> tokens sit in the main thread's history, so every subsequent turn pays for them again (→ 24,000). The
-> subagent reads them in a separate thread that ends, so the 2,400 is paid exactly once and never
-> re-sent — the main thread carries only the 6-token answer forward (→ 2,460). The win is turning a
-> *recurring* cost into a *one-time* one. (Honest limit: if the main agent does only one turn, there's
-> nothing to re-send and the saving is ~zero; the win grows with how long the conversation continues.)
+> **The key point:** reading the corpus costs the same either way (~2,400 tokens, once). The
+> difference is turns 2+: the naive version keeps the corpus in the main history and **re-sends it
+> every turn** (~12k over 5 turns); the subagent reads it in a throwaway history and carries only the
+> short answer forward (~2.5k). The saving is *not re-reading*, so it grows with conversation length
+> (one turn = no saving).
 
-**2. YOUR TURN — write the fix** in `guarded.py`'s `search` branch. Delegate the reading to the
-subagent (its own window), and bill **main** only for the distilled answer:
+**2. YOUR TURN — write the fix** in `guarded.py`'s `turn_one_content()`. The stub dumps the whole
+corpus into the main history; rewrite it to read the corpus in the **subagent** and put only the
+answer into the main history:
 ```python
-distilled = subagent_search(call.args["q"])   # reads the corpus in the subagent's window
-main_tokens += len(distilled.split())          # main pays for the ANSWER only (~6 tokens)
-return distilled
+answer, subagent_cost = subagent_search()        # reads the corpus in the subagent's own history
+return user_msg + "\nassistant: " + answer, subagent_cost   # only the answer joins main history
 ```
-**3. Re-run** — `subagent_tokens` stays ~2,400 (the read still happened, once), but `main_tokens`
-drops to ~6. Same answer, same reading — the difference is the bill the *main* thread carries forward.
-(Stuck? `solution.py`.)
+**3. Re-run** — the subagent's one-time read stays ~2,400 tokens, but the main history per turn drops
+from ~2,400 to a handful, so the measured 5-turn total falls from ~12,000 to ~2,500. Same answer,
+same corpus read — the difference is what the *main* thread re-sends each turn. (Stuck? `solution.py`.)
 
 **The two canonical fixes (we build the first; know the second).** Keeping the main context small has
 two standard approaches, and they're genuinely different:
@@ -561,7 +571,7 @@ two standard approaches, and they're genuinely different:
 
 ## 1:58 — Capstone: the patterns composed in one agent (22 min)
 
-**Say:** "Now we put it all together the way production does." One research agent that searches an
+**Now it all comes together the way production does.** One research agent that searches an
 incident corpus (**L6**), writes findings into `work/` (**L2**), has a reviewer approve them (**L4** +
 **L3** persist to disk), then tries to publish — which must clear the **role** check (L4) *and* the
 **human-approval** gate (L5). The corpus (knowledge) and the verdict (state) carry the run.

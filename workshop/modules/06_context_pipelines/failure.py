@@ -1,55 +1,87 @@
-"""LAYER 5 -- FAILURE: no context pipeline (everything lands in the window).
+"""LAYER 6 -- FAILURE: no context pipeline (the whole corpus rides in the history).
 
 The real-world question a principal gets asked:
-    "Why is this agent so expensive? It answers correctly, but the bill is
-     enormous and grows every turn."
+    "Why is this agent so expensive? It answers correctly, but the bill grows
+     every turn."
 
-Because the naive harness reads the WHOLE corpus into the main context window to
-find one fact. It works -- the answer is right. But every one of those tokens is
-now in the window, and you pay for them again on every later turn. This is where
-the up-to-40x cost gap between harnesses comes from. Not accuracy. Cost.
+Because a real agent re-sends its ENTIRE conversation history to the model on
+every turn -- that's how the APIs bill. So if a search dumps the whole corpus
+into the main thread's history on turn 1, you pay for that corpus again on
+turn 2, turn 3, ... for the rest of the conversation.
 
-We make the cost REAL: a running token + dollar counter. (Rate is a documented
-assumption, not a live bill.)
+This does NOT fake the cost with a multiplication. It runs a real multi-turn
+conversation, builds the exact input sent each turn (system + full history +
+the new message), and counts the tokens actually sent. (Tokens are counted as
+words -- the ratio is the point, not the unit.)
 
-    python3 workshop/modules/05_context_pipelines/failure.py
+    python3 workshop/modules/06_context_pipelines/failure.py
 """
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
 
-# A corpus. Only one document actually answers the question.
+# A corpus. Only one document answers the question.
 CORPUS = {
     "doc1.md": "lorem ipsum " * 300,
     "doc2.md": "lorem ipsum " * 300,
     "doc3.md": "background noise " * 300 + "ANSWER: the deploy window is 02:00 UTC",
     "doc4.md": "lorem ipsum " * 300,
 }
+SYSTEM = "you are a helpful ops assistant."
+RATE_PER_1M = 3.00
 
-RATE_PER_1M = 3.00          # assume $3.00 per 1M input tokens (documented assumption)
-main_tokens = 0             # what the MAIN thread pays for, turn after turn
+# A real conversation, as (user question, assistant answer) pairs. Turn 1's answer
+# comes from searching the corpus; the rest are ordinary follow-ups.
+CHAT = [
+    ("what's the deploy window?",                 "the deploy window is 02:00 UTC."),
+    ("thanks -- who owns that service?",          "the platform team owns it."),
+    ("is the window the same on weekends?",       "yes, 02:00 UTC every day."),
+    ("ok, note that for later.",                  "noted."),
+    ("anything else before the deploy?",          "drain traffic first, then deploy."),
+]
 
 
-def dollars(tokens: int) -> str:
-    return f"${tokens / 1_000_000 * RATE_PER_1M:.5f}"
+def tokens(text: str) -> int:
+    return len(text.split())
 
 
-def execute(call):
-    global main_tokens
-    if call.name == "search":
-        blob = "\n".join(CORPUS.values())            # dump the ENTIRE corpus into main
-        main_tokens += len(blob.split())             # ...and pay for all of it, here
-        answer = next(l for l in blob.split("\n") if "ANSWER:" in l)
-        return answer.split("ANSWER:")[1].strip()
-    return f"unknown tool {call.name}"
+def dollars(tok: int) -> str:
+    return f"${tok / 1_000_000 * RATE_PER_1M:.5f}"
+
+
+def search_dumping_everything() -> str:
+    """The naive tool: the whole corpus becomes part of the turn's content."""
+    return "\n".join(CORPUS.values())
 
 
 if __name__ == "__main__":
-    agent = Agent([ToolCall("search", {"q": "deploy window?"})])
-    print_transcript(agent_loop(agent, execute))
-    print(f"\nmain-context tokens this turn: {main_tokens}  (~{dollars(main_tokens)})")
-    # the corpus is now in the main thread, so it is re-sent on every later turn
-    for turns in (1, 10):
-        print(f"  carried over {turns:>2} main turns: {main_tokens * turns:>6} tokens  (~{dollars(main_tokens * turns)})")
+    history: list[str] = []          # everything said so far -- re-sent every turn
+    total_billed = 0
+
+    print("a real chat. each turn the model is sent: system + the ENTIRE history so far + the new message.")
+    print("watch the per-turn bill climb as the history grows (and the corpus rides along the whole time):\n")
+
+    for i, (question, answer) in enumerate(CHAT, 1):
+        time.sleep(1.2)
+        # turn 1 runs the search, which dumps the whole corpus into the history
+        user_turn = question
+        if i == 1:
+            user_turn += "\n[tool: search -> " + search_dumping_everything() + "]"
+        history.append("user: " + user_turn)
+        history.append("assistant: " + answer)
+
+        # the real input re-sent to the model THIS turn = system + everything so far
+        sent = SYSTEM + "\n" + "\n".join(history)
+        cost = tokens(sent)
+        total_billed += cost
+
+        print(f"  turn {i}")
+        print(f"    user:      {question}")
+        print(f"    assistant: {answer}")
+        note = "  <- corpus dumped into history here" if i == 1 else "  <- still re-sending that corpus"
+        print(f"    billed this turn: {cost:>5} tokens (~{dollars(cost)}){note}\n")
+
+    print(f"total over {len(CHAT)} turns: {total_billed} tokens  (~{dollars(total_billed)})")
+    print("The corpus was read ONCE (turn 1) but RE-SENT on every turn, because it lives in the history.")

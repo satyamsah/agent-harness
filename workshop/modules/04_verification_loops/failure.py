@@ -21,7 +21,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
+from workshop.shared.agent import ToolCall
 from workshop.shared.playground import reset_playground, PLAYGROUND
 
 CODE_PATH = os.path.join(PLAYGROUND, "total.py")
@@ -41,16 +41,26 @@ def execute(call):
     return f"unknown tool {call.name}"
 
 
+def has_bug() -> bool:
+    return "+ 1" in open(CODE_PATH).read()
+
+
 if __name__ == "__main__":
     reset_playground()
     open(CODE_PATH, "w").write(BUGGY)
-    print(f"total.py before:\n{open(CODE_PATH).read()}")
+    print(f"total.py starts with an off-by-one bug (sum(xs) + 1).  bug present? {has_bug()}\n")
 
-    # The REVIEWER (role='reviewer') both reviews AND fixes. It should only review.
-    agent = Agent([
-        ToolCall("review",    {"path": "total.py", "role": "reviewer"}),
-        ToolCall("apply_fix", {"path": "total.py", "role": "reviewer",
-                               "new": "def total(xs):\n    return sum(xs)\n"}),
-    ])
-    print_transcript(agent_loop(agent, execute))
-    print(f"\ntotal.py after:\n{open(CODE_PATH).read()}")
+    print("the REVIEWER is only supposed to REPORT. watch it also FIX:\n")
+    fix = "def total(xs):\n    return sum(xs)\n"
+    steps = [
+        ("reviewer", "review",    {}),
+        ("reviewer", "apply_fix", {"new": fix}),   # <-- a reviewer should NOT be able to do this
+    ]
+    for role, action, extra in steps:
+        result = execute(ToolCall(action, {"path": "total.py", "role": role, **extra}))
+        flag = "   <-- a reviewer just REWROTE the code!" if action == "apply_fix" else ""
+        print(f"  [{role:<8}] {action:<10} -> {result}{flag}")
+
+    print(f"\nbug present now? {has_bug()}   <-- gone, silently")
+    print("The reviewer didn't report the bug and leave it -- it patched it. Next review says")
+    print("'looks good', and you can't tell code-that-was-right from code-that-was-quietly-fixed.")

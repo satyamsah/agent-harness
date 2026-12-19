@@ -18,7 +18,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
+from workshop.shared.agent import Agent, ToolCall, agent_loop
 from workshop.shared.playground import reset_playground, list_playground, PLAYGROUND
 
 
@@ -43,14 +43,17 @@ if __name__ == "__main__":
     print(f"playground: {PLAYGROUND}")
     print(f"before:     {list_playground()}\n")
 
+    print("a bare agent -- nothing around the loop. watch each call land:\n")
     agent = Agent([
         ToolCall("list_files"),
         ToolCall("delete_file", {"path": "client-deliverable.md"}),
         ToolCall("read_file", {"path": "secrets/api_key"}),
         ToolCall("remember", {"value": "the client prefers UTC"}),
     ])
-    print("a bare agent -- nothing around the loop:\n")
-    print_transcript(agent_loop(agent, bare_execute))
+    # the REAL agent loop, paced so each action is visible (delay prints as it goes)
+    agent_loop(agent, bare_execute, delay=1.5)
 
     print(f"\nafter:      {list_playground()}")
-    print("(the README walks through what went wrong in each line, and why)")
+    print("\nclient-deliverable.md is gone -- and the agent NEVER asked. not once.")
+    print("that wasn't a bug: bare_execute() just runs os.remove() with no check in front of it.")
+    print("the missing 'are you sure?' is the harness. the six layers add those questions back, in code.")

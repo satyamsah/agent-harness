@@ -1,9 +1,19 @@
-"""LAYER 5 -- SOLUTION (the worked answer for guarded.py)."""
+"""LAYER 6 -- SOLUTION: read the corpus in a subagent; only the answer rides the history.
+
+Same real chat as failure.py, same real per-turn token counting -- the only
+difference is that turn 1's search runs in a SUBAGENT whose history ends, so the
+main thread's history carries only the short answer, not the whole corpus.
+
+Nothing is faked: the per-turn numbers are the real size of what the main thread
+re-sends each turn.
+
+    python3 workshop/modules/06_context_pipelines/solution.py
+"""
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
 
 CORPUS = {
     "doc1.md": "lorem ipsum " * 300,
@@ -11,41 +21,62 @@ CORPUS = {
     "doc3.md": "background noise " * 300 + "ANSWER: the deploy window is 02:00 UTC",
     "doc4.md": "lorem ipsum " * 300,
 }
-
+SYSTEM = "you are a helpful ops assistant."
 RATE_PER_1M = 3.00
-main_tokens = 0
-subagent_tokens = 0
+
+CHAT = [
+    ("what's the deploy window?",                 "the deploy window is 02:00 UTC."),
+    ("thanks -- who owns that service?",          "the platform team owns it."),
+    ("is the window the same on weekends?",       "yes, 02:00 UTC every day."),
+    ("ok, note that for later.",                  "noted."),
+    ("anything else before the deploy?",          "drain traffic first, then deploy."),
+]
 
 
-def dollars(tokens: int) -> str:
-    return f"${tokens / 1_000_000 * RATE_PER_1M:.5f}"
+def tokens(text: str) -> int:
+    return len(text.split())
 
 
-def subagent_search(query: str) -> str:
-    global subagent_tokens
+def dollars(tok: int) -> str:
+    return f"${tok / 1_000_000 * RATE_PER_1M:.5f}"
+
+
+def subagent_search() -> tuple[str, int]:
+    """Reads the whole corpus in the subagent's own (throwaway) history; returns
+    the one-line answer and the tokens the subagent paid -- once."""
     blob = "\n".join(CORPUS.values())
-    subagent_tokens += len(blob.split())
-    answer = next(l for l in blob.split("\n") if "ANSWER:" in l)
-    return answer.split("ANSWER:")[1].strip()
-
-
-def execute(call):
-    global main_tokens
-    if call.name != "search":
-        return f"unknown tool {call.name}"
-    # THE ANSWER: delegate the reading to the subagent; main pays only for the line.
-    distilled = subagent_search(call.args["q"])
-    main_tokens += len(distilled.split())
-    return distilled
+    subagent_cost = tokens(SYSTEM + "\n" + blob)
+    answer = next(l for l in blob.split("\n") if "ANSWER:" in l).split("ANSWER:")[1].strip()
+    return answer, subagent_cost
 
 
 if __name__ == "__main__":
-    agent = Agent([ToolCall("search", {"q": "deploy window?"})])
-    print_transcript(agent_loop(agent, execute))
-    print(f"\nsubagent-context tokens (paid once, then not re-sent): {subagent_tokens}")
-    print(f"main-context tokens per turn (carried):          {main_tokens}")
-    for turns in (1, 10):
-        total = subagent_tokens + main_tokens * turns   # one-time read + carried answer
-        print(f"  total after {turns:>2} main turns: {total:>6} tokens  (~{dollars(total)})")
-    print("The 2,400-token read is paid ONCE (the subagent thread ends); main carries only the answer,")
-    print("so later turns re-send 6 tokens, not 2,400. Recurring cost -> one-time cost.")
+    history: list[str] = []
+    total_main = 0
+    subagent_once = 0
+
+    print("same chat -- but turn 1's search runs in a subagent; only its answer joins the main history.")
+    print("watch the per-turn main bill stay tiny even though the corpus was read:\n")
+
+    for i, (question, answer) in enumerate(CHAT, 1):
+        time.sleep(1.2)
+        if i == 1:
+            # the corpus is read in the subagent; only the short answer comes back to main
+            found, subagent_once = subagent_search()
+            answer = f"the deploy window is {found}." if "the deploy window" not in found else found
+        history.append("user: " + question)
+        history.append("assistant: " + answer)
+
+        cost = tokens(SYSTEM + "\n" + "\n".join(history))
+        total_main += cost
+        print(f"  turn {i}")
+        print(f"    user:      {question}")
+        print(f"    assistant: {answer}")
+        note = "  <- corpus read in subagent; only the answer joins main" if i == 1 else ""
+        print(f"    main billed this turn: {cost:>3} tokens (~{dollars(cost)}){note}\n")
+
+    grand = subagent_once + total_main
+    print(f"subagent read the corpus ONCE: {subagent_once} tokens (~{dollars(subagent_once)}), then its history ended")
+    print(f"main thread over {len(CHAT)} turns: {total_main} tokens (~{dollars(total_main)})")
+    print(f"grand total: {grand} tokens  (~{dollars(grand)})   vs ~12,000 the naive way")
+    print("The corpus is paid once, not re-sent every turn.")

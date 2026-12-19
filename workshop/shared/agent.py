@@ -27,6 +27,7 @@ can put inside (or around) `execute`.
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Optional
 
@@ -85,22 +86,31 @@ def agent_loop(
     agent: Agent,
     execute: Callable[[ToolCall], Any],
     max_turns: int = 25,
+    delay: float = 0.0,
 ) -> list[Turn]:
     """The entire agent loop. Real, not simplified -- it is just short.
 
     `execute` is the seam the whole workshop lives in. Swap what you pass as
     `execute` and you change what the agent is allowed to do, without touching
     the model or this loop.
+
+    `delay` (seconds) pauses before each call and prints the turn as it happens,
+    so a live demo can watch each action land one at a time. Default 0 = no
+    pause, no per-step printing (callers print the transcript themselves).
     """
     observations: list = []
     transcript: list[Turn] = []
     while agent.turns < max_turns:
+        if delay:
+            time.sleep(delay)
         call = agent.next_call(observations)
         if call is None:
             break
         result = execute(call)
         observations.append(result)
         transcript.append(Turn(call, result))
+        if delay:
+            print(f"  {call.name}({call.args}) -> {result}")
     return transcript
 
 

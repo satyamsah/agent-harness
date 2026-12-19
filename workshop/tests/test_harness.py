@@ -105,9 +105,10 @@ def run():
 
     print("\nLAYER 6 -- context pipelines")
     s = load("workshop/modules/06_context_pipelines/solution.py")
-    s.execute(ToolCall("search", {"q": "deploy window?"}))
-    check("distillation keeps the main context small (<100 tokens)", s.main_tokens < 100)
-    check("the subagent still did the heavy reading", s.subagent_tokens > 1000)
+    answer, subagent_cost = s.subagent_search()
+    check("the subagent did the heavy read (>1000 tokens)", subagent_cost > 1000)
+    check("only a short answer rides the main history (<20 tokens)", s.tokens(answer) < 20)
+    check("the answer is the real one", "02:00 UTC" in answer)
 
     # leave the playground clean
     reset_playground()

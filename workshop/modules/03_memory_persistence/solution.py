@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 from workshop.shared.playground import reset_playground, PLAYGROUND
@@ -141,5 +142,7 @@ if __name__ == "__main__":
                      "  python3 workshop/modules/03_memory_persistence/solution.py")
         except KeyError:
             sys.exit("Needs ANTHROPIC_API_KEY (and ANTHROPIC_BASE_URL for a proxy) -- put them in .env.")
-        print("\n--- restarting as a REAL new process (not simulated) ---\n")
+        print("\n--- session 1 done. restarting as a REAL new process in 3s (not simulated) ---")
+        time.sleep(3)
+        print()
         subprocess.run([sys.executable, __file__, "--restarted"])

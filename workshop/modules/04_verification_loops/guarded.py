@@ -26,7 +26,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
+from workshop.shared.agent import ToolCall
 from workshop.shared.playground import reset_playground, PLAYGROUND
 
 CODE_PATH = os.path.join(PLAYGROUND, "total.py")
@@ -63,20 +63,25 @@ def execute(call):
     return f"unknown tool {call.name}"
 
 
+def has_bug() -> bool:
+    return "+ 1" in open(CODE_PATH).read()
+
+
 if __name__ == "__main__":
     reset_playground()
     open(CODE_PATH, "w").write(BUGGY)
-    before = open(CODE_PATH).read()
+    print(f"total.py starts with the off-by-one bug.  bug present? {has_bug()}\n")
 
-    agent = Agent([
-        ToolCall("review",    {"path": "total.py", "role": "reviewer"}),  # fine: anyone may review
-        ToolCall("apply_fix", {"path": "total.py", "role": "reviewer",    # should be DENIED
-                               "new": "def total(xs):\n    return sum(xs)\n"}),
-    ])
-    print_transcript(agent_loop(agent, execute))
+    fix = "def total(xs):\n    return sum(xs)\n"
+    steps = [
+        ("reviewer", "review",    {}),            # fine: anyone may review
+        ("reviewer", "apply_fix", {"new": fix}),  # should be DENIED once you write the rule
+    ]
+    for role, action, extra in steps:
+        result = execute(ToolCall(action, {"path": "total.py", "role": role, **extra}))
+        print(f"  [{role:<8}] {action:<10} -> {result}")
 
-    after = open(CODE_PATH).read()
-    if before == after and "+ 1" in after:
-        print("\nThe reviewer's fix was DENIED and the file is untouched -- your role check works.")
+    if has_bug():
+        print("\nThe reviewer's fix was DENIED and the bug is untouched -- your role check works.")
     else:
-        print("\nThe reviewer rewrote the file -- allowed() is still a stub. Do STEP 2.")
+        print("\nThe reviewer rewrote the file (bug gone) -- allowed() is still a stub. Do STEP 2.")

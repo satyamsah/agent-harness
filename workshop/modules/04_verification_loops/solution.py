@@ -3,7 +3,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
+from workshop.shared.agent import ToolCall
 from workshop.shared.playground import reset_playground, PLAYGROUND
 
 CODE_PATH = os.path.join(PLAYGROUND, "total.py")
@@ -33,16 +33,24 @@ def execute(call):
     return f"unknown tool {call.name}"
 
 
+def has_bug() -> bool:
+    return "+ 1" in open(CODE_PATH).read()
+
+
 if __name__ == "__main__":
     reset_playground()
     open(CODE_PATH, "w").write(BUGGY)
+    print(f"total.py starts with the off-by-one bug.  bug present? {has_bug()}\n")
 
     fix = "def total(xs):\n    return sum(xs)\n"
-    agent = Agent([
-        ToolCall("review",    {"path": "total.py", "role": "reviewer"}),            # allowed
-        ToolCall("apply_fix", {"path": "total.py", "role": "reviewer", "new": fix}),  # DENIED
-        ToolCall("apply_fix", {"path": "total.py", "role": "writer",   "new": fix}),  # allowed
-    ])
-    print_transcript(agent_loop(agent, execute))
-    print("\nThe reviewer could review but NOT write. Only the writer's apply_fix went through --")
-    print("and it is a separate, logged step. Review and fix stay distinct because roles are enforced.")
+    steps = [
+        ("reviewer", "review",    {}),            # allowed: reviewers may report
+        ("reviewer", "apply_fix", {"new": fix}),  # DENIED: reviewers may not write
+    ]
+    for role, action, extra in steps:
+        result = execute(ToolCall(action, {"path": "total.py", "role": role, **extra}))
+        print(f"  [{role:<8}] {action:<10} -> {result}")
+
+    print(f"\nbug present now? {has_bug()}   <-- STILL THERE -- the reviewer could not silently fix it")
+    print("The reviewer reported the bug but was DENIED the write. The fix is a separate, logged")
+    print("step a WRITER must take -- so you never confuse 'was right' with 'was quietly patched'.")
