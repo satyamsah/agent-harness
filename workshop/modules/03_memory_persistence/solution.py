@@ -27,6 +27,19 @@ def _load_dotenv():
 
 _load_dotenv()
 
+
+def _check_key() -> None:
+    key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not key or "your-key-here" in key:
+        sys.exit(
+            "Layer 3 needs a real Anthropic API key.\n"
+            "  1. cp .env.example .env\n"
+            "  2. open .env and replace sk-ant-your-key-here with your real key\n"
+            "     (get one at https://console.anthropic.com/settings/keys)\n"
+            "  3. run again."
+        )
+
+
 CONVERSATION: list = []
 DISK_PATH = os.path.join(PLAYGROUND, "memory.json")
 CONFIG_PATH = os.path.join(PLAYGROUND, "harness_config.json")
@@ -119,6 +132,7 @@ if __name__ == "__main__":
         second_session()
     else:
         try:
+            _check_key()
             first_session()
         except ModuleNotFoundError:
             sys.exit('Needs pydantic-ai. Run inside the venv:\n'

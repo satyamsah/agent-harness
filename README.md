@@ -109,9 +109,20 @@ the repo is sound. During the workshop, each module self-reports whether your fi
 > "client-deliverable.md SURVIVED — your rule works" vs "do STEP 2"). That per-module feedback is the
 > room's progress signal; `test_harness.py` is your own pre-flight that the whole repo is sound.
 
-**One module needs more — Layer 3 (memory)** uses a real model to classify what to remember, so it
-needs `pip install "pydantic-ai-slim[anthropic]"` and an `ANTHROPIC_API_KEY` (copy `.env.example` →
-`.env`). Set that up before the session if you'll run Layer 3; everything else needs nothing.
+**One module needs more — Layer 3 (memory).** It uses a real model to classify what to remember, so
+it's the only module that needs a package and an API key. Everything else needs nothing. If you'll
+run Layer 3, set this up before the session:
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate   # a virtual env for the one dependency
+pip install "pydantic-ai-slim[anthropic]"            # the only package the workshop installs
+cp .env.example .env                                  # create your key file (.env is gitignored)
+#   then open .env and replace  sk-ant-your-key-here  with your real key
+#   get one at https://console.anthropic.com/settings/keys
+```
+
+Then run Layer 3 inside that venv (`python3 workshop/modules/03_memory_persistence/guarded.py`). If
+the key is missing or still the placeholder, the module prints these exact steps instead of crashing.
 
 ---
 
