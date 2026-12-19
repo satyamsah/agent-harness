@@ -1,16 +1,17 @@
-"""LAYER 3 -- FAILURE: no deliberate persistence (everything lives in the chat).
+"""LAYER 3 -- FAILURE: a chat assistant that keeps everything in the conversation.
 
 The real-world question a principal gets asked:
-    "Why does the agent keep forgetting decisions we already made, and re-asking
-     things we told it last week?"
+    "Why does our assistant forget who the user is and what they told it the
+     moment the session restarts?"
 
-Because its only memory is the conversation -- a list in RAM -- and RAM does not
-survive the process ending. A decision ("use UTC") and a hard-won rule go into
-the chat, and both vanish on the next run.
+Here's a tiny chat assistant. As you talk, it logs every message to the
+conversation -- a list in RAM. That's the naive default, and it feels fine
+within a session. But the conversation is the most temporary place there is:
+when the process ends, it's gone. Restart, and the assistant has amnesia.
 
-This is a REAL restart, not a simulated one: the script writes to RAM, then
-RE-RUNS ITSELF as a brand-new child process. The child shares no RAM with the
-parent, so it starts empty -- proving nothing was persisted anywhere.
+This is a REAL restart, not a simulated one: the script holds the chat, then
+RE-RUNS ITSELF as a brand-new child process. The child shares no RAM, so it
+starts blank -- proving nothing was kept anywhere durable.
 
     python3 workshop/modules/03_memory_persistence/failure.py
 """
@@ -19,37 +20,47 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
 
-CONVERSATION: list = []  # the agent's only memory -- a list in RAM
-
-
-def execute(call):
-    if call.name == "note":
-        CONVERSATION.append(call.args["value"])
-        return f"noted in conversation: {call.args['value']!r}"
-    return f"unknown tool {call.name}"
+CONVERSATION: list = []  # the assistant's only memory -- a list in RAM
 
 
-def first_run():
-    agent = Agent([
-        ToolCall("note", {"value": "DECISION: all timestamps in UTC"}),
-        ToolCall("note", {"value": "RULE: client export breaks on commas"}),
-    ])
-    print_transcript(agent_loop(agent, execute))
-    print(f"\nconversation (RAM) holds: {CONVERSATION}")
+def user_says(text: str) -> None:
+    """Everything the user says just gets appended to the in-RAM conversation."""
+    CONVERSATION.append(text)
+    print(f"  user: {text}")
+    print(f"  (assistant logged it to the conversation -- RAM only)")
 
 
-def second_run():
-    # A genuinely new process. It never ran first_run(); its RAM is its own.
-    print(f"conversation (RAM) in the NEW process: {CONVERSATION}")
-    print("Empty. Nothing was written anywhere durable, so the new process starts from zero.")
+# A short, realistic chat. Mixed kinds of info: small talk, a durable fact,
+# a standing preference. The naive assistant treats them all the same.
+CHAT = [
+    "hey, how's it going?",
+    "my name is Satyam and I'm on the AI Engineering team",
+    "always show me amounts in EUR, not USD",
+    "what was that about the deploy window again?",
+]
+
+
+def first_session() -> None:
+    print("--- session 1: the user chats with the assistant ---")
+    for line in CHAT:
+        user_says(line)
+    print(f"\nconversation (RAM) now holds {len(CONVERSATION)} messages")
+
+
+def second_session() -> None:
+    # A brand-new process. Its RAM is its own; it never saw session 1.
+    print("--- session 2: a NEW process. what does the assistant remember? ---")
+    print(f"  conversation (RAM): {CONVERSATION}")
+    print("  assistant: \"Hi! I don't think we've met -- what's your name?\"")
+    print("\nTotal amnesia. Satyam's name, their team, their EUR preference -- all gone,")
+    print("because the only place they lived was a RAM list that died with session 1.")
 
 
 if __name__ == "__main__":
     if "--restarted" in sys.argv:
-        second_run()
+        second_session()
     else:
-        first_run()
-        print("\n--- starting a REAL new process (not a simulated restart) ---")
+        first_session()
+        print("\n--- restarting as a REAL new process (not simulated) ---\n")
         subprocess.run([sys.executable, __file__, "--restarted"])

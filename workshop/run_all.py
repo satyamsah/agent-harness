@@ -46,7 +46,7 @@ def main():
             print(f"  Layer {k}: {desc}")
         return
     if "--capstone" in args:
-        run("capstone/agent.py")
+        run("capstone/guarded.py")
         return
     if "--layer" in args:
         run_layer(args[args.index("--layer") + 1])
@@ -60,7 +60,7 @@ def main():
     print("\n" + "=" * 70)
     print("CAPSTONE: all six layers composed in one agent")
     print("=" * 70)
-    run("capstone/agent.py")
+    run("capstone/guarded.py")
 
 
 if __name__ == "__main__":

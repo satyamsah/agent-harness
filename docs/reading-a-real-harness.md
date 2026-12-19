@@ -116,18 +116,53 @@ a dial, not a default.
 
 ## Five things the real harness does that the workshop's toys don't
 
-These are the honest "production vs teaching" gaps — good discussion points:
+These are the honest "production vs teaching" gaps — each with the file:line to
+point at, and *why* it's done that way. (Paths under
+`strands-harness-tour/harness-py/src/strands_harness/`.)
 
-1. **Enforcement is spread across seams, not one `execute()`.** Tools, sandbox,
-   memory policy, and interventions each own a slice. There is no single guard.
-2. **The sandbox is an injected object (host or container), not a path check.**
-   The `..` check is a courtesy; the sandbox is the boundary.
-3. **Capability removal over permission checks.** Read-only stores *omit* write
-   methods and tools entirely rather than guard them.
-4. **Recursion/termination guards.** `max_depth` on subagents; background
-   execution; turn-triggered extraction with explicit shutdown flush.
-5. **Policy-as-code for approvals.** Cedar + an LLM classifier, not just a hand
-   rule — "when to ask a human" is itself a policy you can evolve.
+**1. Enforcement is spread across seams, not one `execute()`.**
+*Where:* `agent.py:538` — the `Agent(...)` call passes `tools`, `memory_manager`,
+`interventions`, `session_manager`, `background_tasks` as **separate arguments**;
+each is built by its own `resolve_*` function.
+*Why:* the toy puts every guard in one `execute()`. Real concerns have different
+owners and lifecycles, so each is an independent seam you can swap or disable
+without touching the others. There is no single chokepoint — there are five.
+
+**2. The sandbox is an injected object (host or container), not a path check.**
+*Where:* `tools/file_tools.py:112` — `await tool_context.agent.sandbox.read_file(path)`;
+the tool never calls `open()` on the host. `agent.py:206` even drops the sandbox's
+own vended tools so everything routes through the one seam.
+*Why:* a path check only stops strings you inspect. An injected sandbox can be the
+local FS *or* a locked-down container, and the same tool code works against either
+— you change the sandbox, not the tool. The `..` check is the courtesy; the
+container is the wall.
+
+**3. Capability removal over permission checks.**
+*Where:* `memory.py:109` `class _ReadOnlyStore` — it *omits* the write methods and
+`get_tools` entirely (comment: "a store-native tool is an unbounded surface we
+can't guarantee is read-only"); `memory.py:83` swaps a writable store for the
+read-only view when a subagent borrows it.
+*Why:* a permission check is one bug away from a leak. Removing the method means
+there is nothing to bypass — a subagent *cannot* write to shared memory because
+the capability doesn't exist on its store. "Not able to," not "not allowed to."
+
+**4. Recursion / termination guards.**
+*Where:* `defaults.py:34` `DEFAULT_SUBAGENT_MAX_DEPTH = 2` (used at
+`tools/subagent.py:92`); `agent.py:72` `_ALWAYS_BACKGROUND_TOOL_NAMES = {"subagent"}`;
+`agent.py:382` / `memory.py:9` explicit `shutdown()` to flush pending memory.
+*Why:* a single-shot toy never hits these. Subagents can spawn subagents forever
+→ `max_depth` caps it. A subagent's chatter would flood the parent's turn → it
+runs in the background. Memory extraction is async → a flush on shutdown so a
+mid-write exit doesn't lose it.
+
+**5. Policy-as-code for approvals.**
+*Where:* `interventions.py` — a `.cedar` path loads `CedarAuthorization` (line 34);
+a natural-language string becomes an `LLMClassifierConfig` prompt (line 13); the
+`off`/`ask`/`smart` presets map to `HumanInTheLoop` (line 25).
+*Why:* the toy's rule is hand-written (`if amount > 1000`). "When to ask a human"
+doesn't scale as buried code — real systems make it a policy you version and
+evolve: a formal Cedar authorization file (auditable, IAM-like), or an LLM
+classifier judging each call against a rubric.
 
 ---
 

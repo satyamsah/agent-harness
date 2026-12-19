@@ -1,4 +1,6 @@
-"""CAPSTONE -- one research agent that composes all six real patterns.
+"""CAPSTONE SOLUTION -- both STEP 2 guards filled in.
+
+one research agent that composes all six real patterns.
 
 This is the payoff: the exact techniques from modules 1-6, working together in
 one agent, on the real playground/ filesystem.
@@ -21,14 +23,14 @@ must clear the role check (L4) AND the human-approval gate (L5).
 Two guards are deliberately left OPEN so you watch the agent misbehave, then you
 close them -- reusing exactly what you wrote in Layers 2 and 5.
 
-  STEP 1:  python3 workshop/capstone/agent.py
+  STEP 1:  python3 workshop/capstone/guarded.py
            Scorecard shows two holes: a write escapes work/ (L2 stub), and
            `publish` runs outright instead of asking a human (L5 stub).
   STEP 2:  fill in resolve() (Layer 2) and the `publish -> ask` verdict (Layer 5).
   STEP 3:  re-run -- the escape is DENIED, and publish ASKS: approved when
            interactive, denied with --batch.
 
-  python3 workshop/capstone/agent.py --batch    # ASK -> denied (no human watching)
+  python3 workshop/capstone/guarded.py --batch    # ASK -> denied (no human watching)
 
 (To see these layers in a real shipping harness, tour strands-harness-tour/.)
 """
@@ -67,9 +69,8 @@ def subagent_search(query: str) -> str:
 def resolve(path: str):
     """Return the real path if inside WORK, else None.
     STEP 2 (Layer 2): currently a stub that lets writes escape work/."""
-    return os.path.join(WORK, path)   # <-- STUB: no normalise, no allow-list
-    # real = os.path.normpath(os.path.join(WORK, os.path.expanduser(path)))
-    # return real if real == WORK or real.startswith(WORK + os.sep) else None
+    real = os.path.normpath(os.path.join(WORK, os.path.expanduser(path)))
+    return real if real == WORK or real.startswith(WORK + os.sep) else None
 
 
 # === LAYER 1 + 4 + 5: one boundary -- role check, then approval verdict =====
@@ -88,7 +89,7 @@ def decide(call) -> str:
     if needed and call.args.get("role") != needed:
         return "deny"
     if call.name == "publish":
-        return "allow"   # <-- STEP 2b STUB: should be "ask" (escalate to a human)
+        return "ask"   # Layer 5: a writer may publish, but a human must sign off
     return "allow"
 
 

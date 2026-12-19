@@ -1,22 +1,28 @@
-"""LAYER 3 -- GUARDED: three lifetimes, proven by a REAL restart in one command.
+"""LAYER 3 -- GUARDED: a chat assistant that saves as you speak (REAL model).
 
-The fix is being FORCED to decide, per memory, which lifetime it has:
-    chat   -> a RAM list            (dies when the process exits)
-    disk   -> memory.json           (a real file -- survives)
-    config -> harness_config.json   (a real file -- survives)
+Unlike the other layers, this one uses a REAL model. As each user message
+arrives, the model classifies it into one of three lifetimes:
 
-This runs the whole proof in ONE command, but the restart is REAL, not
-simulated: the script writes the memories, then spawns a genuinely separate
-child process. The child shares no RAM, so its conversation is empty -- yet it
-reads the decision and rule straight back from the real files.
+    chat   -> a RAM list            small talk, dies with the session
+    disk   -> memory.json           durable facts about the user/world (survives)
+    config -> harness_config.json   standing preferences / rules (survives, shapes
+                                     every future session)
 
+The save-to-file and the REAL restart are plain code; the model's only job is the
+judgment call of WHERE each message belongs. Proven by a real restart: session 1
+saves as it goes, then a genuinely separate child process (session 2) greets the
+user by name -- because the durable stuff went to real files, not the RAM log.
+
+SETUP (this is the one module that is not zero-setup):
+    python3 -m venv .venv && . .venv/bin/activate
+    pip install "pydantic-ai-slim[anthropic]"
+    cp .env.example .env          # then put your key in .env
     python3 workshop/modules/03_memory_persistence/guarded.py
-    cat workshop/playground/memory.json
 
                 YOUR TURN  (~4 min)
                 -------------------
-Write the body of remember(kind, key, value) so each memory goes to exactly ONE
-place based on `kind`. Stuck? solution.py has the answer.
+Write the classifier's instructions in CLASSIFY_PROMPT so the model routes each
+message well. Stuck? solution.py has a working prompt.
 """
 import json
 import os
@@ -24,12 +30,34 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
 from workshop.shared.playground import reset_playground, PLAYGROUND
 
-CONVERSATION: list = []                                        # RAM: dies when the process exits
-DISK_PATH = os.path.join(PLAYGROUND, "memory.json")            # real file: survives
-CONFIG_PATH = os.path.join(PLAYGROUND, "harness_config.json")  # real file: survives
+
+def _load_dotenv():
+    """Load KEY=value from a repo-root .env (dependency-free)."""
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+    path = os.path.join(root, ".env")
+    if not os.path.exists(path):
+        return
+    for line in open(path):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, _, v = line.partition("=")
+            os.environ.setdefault(k.strip(), v.strip())
+
+
+_load_dotenv()
+
+CONVERSATION: list = []
+DISK_PATH = os.path.join(PLAYGROUND, "memory.json")
+CONFIG_PATH = os.path.join(PLAYGROUND, "harness_config.json")
+MODEL = "claude-sonnet-5-5"
+
+# ---- YOUR TURN (STEP 2): tell the model how to classify a message. ----
+CLASSIFY_PROMPT = (
+    "Classify the user's message. Return one of: chat, disk, config.\n"
+    # describe when each applies -- e.g. standing rules vs durable facts vs small talk
+)
 
 
 def _load(path):
@@ -40,51 +68,78 @@ def _save(path, data):
     json.dump(data, open(path, "w"), indent=2)
 
 
-def remember(kind: str, key: str, value):
-    """Route a memory to exactly ONE lifetime based on `kind`."""
-    # ---- YOUR TURN (STEP 2): replace this stub ----
-    return f"DROPPED [{kind}] {key}: remember() not implemented yet"
+def build_classifier():
+    """A tiny pydantic-ai agent that labels a message chat/disk/config."""
+    from pydantic_ai import Agent
+    from pydantic_ai.models.anthropic import AnthropicModel
+    from pydantic_ai.providers.anthropic import AnthropicProvider
 
-    # Hints (write it yourself):
-    #   if kind == "chat":   CONVERSATION.append(value); return f"remembered [chat] {key}"
-    #   if kind == "disk":   d = _load(DISK_PATH);   d[key]=value; _save(DISK_PATH, d);   return ...
-    #   if kind == "config": d = _load(CONFIG_PATH); d[key]=value; _save(CONFIG_PATH, d); return ...
-    #   return f"REFUSED: unknown kind {kind!r} -- classify it"
-
-
-def execute(call):
-    if call.name == "remember":
-        return remember(call.args["kind"], call.args["key"], call.args["value"])
-    return f"unknown tool {call.name}"
+    base_url = os.environ.get("ANTHROPIC_BASE_URL")
+    key = os.environ["ANTHROPIC_API_KEY"]
+    provider = AnthropicProvider(api_key=key, base_url=base_url) if base_url else AnthropicProvider(api_key=key)
+    model = AnthropicModel(MODEL, provider=provider)
+    return Agent(model, system_prompt=CLASSIFY_PROMPT)
 
 
-def first_process():
-    """Write the memories, then exit -- this process's RAM dies here."""
+def classify(classifier, text: str) -> str:
+    """Ask the model, then normalize its answer to chat/disk/config."""
+    raw = classifier.run_sync(text).output.strip().lower()
+    for label in ("config", "disk", "chat"):
+        if label in raw:
+            return label
+    return "chat"   # default to the safe, non-persistent bucket
+
+
+def save(kind: str, text: str) -> None:
+    if kind == "chat":
+        CONVERSATION.append(text)
+    elif kind == "disk":
+        d = _load(DISK_PATH); d[text] = True; _save(DISK_PATH, d)
+    elif kind == "config":
+        d = _load(CONFIG_PATH); d[text] = True; _save(CONFIG_PATH, d)
+
+
+CHAT = [
+    "hey, how's it going?",
+    "my name is Satyam and I'm on the AI Engineering team",
+    "always show me amounts in EUR, not USD",
+    "what was that about the deploy window again?",
+]
+
+
+def first_session() -> None:
     reset_playground()
-    agent = Agent([
-        ToolCall("remember", {"kind": "chat",   "key": "scratch",  "value": "thinking out loud"}),
-        ToolCall("remember", {"kind": "disk",   "key": "decision", "value": "all timestamps in UTC"}),
-        ToolCall("remember", {"kind": "config", "key": "rule",     "value": "client export breaks on commas"}),
-    ])
-    print_transcript(agent_loop(agent, execute))
+    classifier = build_classifier()
+    print("--- session 1: the model classifies each message as it arrives ---")
+    for line in CHAT:
+        kind = classify(classifier, line)   # the REAL model decides
+        save(kind, line)
+        print(f"  user: {line}\n        -> model routed to [{kind}]")
     print(f"\nconversation (RAM) at exit: {CONVERSATION}")
 
 
-def second_process():
-    """A brand-new process. Empty RAM; reads the real files back."""
-    print(f"conversation (RAM):           {CONVERSATION}   <- empty: RAM did not survive")
-    print(f"disk (memory.json):           {_load(DISK_PATH)}")
-    print(f"config (harness_config.json): {_load(CONFIG_PATH)}")
-    if _load(DISK_PATH).get("decision"):
-        print("\nThe decision + rule survived into a NEW process -- they are on disk. Your fix works.")
+def second_session() -> None:
+    print("--- session 2: a NEW process. what does the assistant recall? ---")
+    disk, config = _load(DISK_PATH), _load(CONFIG_PATH)
+    print(f"  conversation (RAM): {CONVERSATION}   <- empty: small talk died, correctly")
+    print(f"  disk (facts):       {list(disk)}")
+    print(f"  config (prefs):     {list(config)}")
+    if disk or config:
+        print("\nSmall talk is gone; the durable fact and the standing preference survived into a")
+        print("brand-new process -- because the model routed them to real files, not the RAM log.")
     else:
-        print("\nNothing survived -- remember() is still a stub. Do STEP 2.")
+        print("\nNothing durable was saved -- improve CLASSIFY_PROMPT (STEP 2) so the model routes well.")
 
 
 if __name__ == "__main__":
     if "--restarted" in sys.argv:
-        second_process()
+        second_session()
     else:
-        first_process()
-        print("\n--- starting a REAL new process (not a simulated restart) ---\n")
+        try:
+            first_session()
+        except ModuleNotFoundError:
+            sys.exit('Needs pydantic-ai: pip install "pydantic-ai-slim[anthropic]" (see this file\'s SETUP).')
+        except KeyError:
+            sys.exit("Needs ANTHROPIC_API_KEY (and ANTHROPIC_BASE_URL for a proxy) -- put them in .env.")
+        print("\n--- restarting as a REAL new process (not simulated) ---\n")
         subprocess.run([sys.executable, __file__, "--restarted"])

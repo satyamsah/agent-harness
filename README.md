@@ -93,23 +93,25 @@ interchangeable.
 
 ## Setup (3 minutes, do this before the clock starts)
 
-**Requirement: Python 3.8+. Nothing else.** No pip install, no key.
+**Core requirement: Python 3.8+. Nothing else** — Module 0, five of the six layers, and the capstone
+run with no pip and no key.
 
 ```bash
 cd harness-engineering
 python3 --version                       # 3.8 or newer
-python3 workshop/tests/test_harness.py  # should print "15 passed, 0 failed"
+python3 workshop/tests/test_harness.py  # should print "19 passed, 0 failed"
 ```
 
-If that prints `15 passed, 0 failed`, the whole room is ready — that runs the solved versions to
-confirm the repo is sound. During the workshop, each module self-reports whether your fix worked.
+If that prints `19 passed, 0 failed`, the core is ready — that runs the solved versions to confirm
+the repo is sound. During the workshop, each module self-reports whether your fix worked.
 
 > **Facilitator tip:** each layer's `guarded.py` self-reports whether your fix worked (e.g.
 > "client-deliverable.md SURVIVED — your rule works" vs "do STEP 2"). That per-module feedback is the
 > room's progress signal; `test_harness.py` is your own pre-flight that the whole repo is sound.
 
-**That's the entire setup.** No pip, no API key, no accounts — the whole workshop runs on stock
-Python 3.8+.
+**One module needs more — Layer 3 (memory)** uses a real model to classify what to remember, so it
+needs `pip install "pydantic-ai-slim[anthropic]"` and an `ANTHROPIC_API_KEY` (copy `.env.example` →
+`.env`). Set that up before the session if you'll run Layer 3; everything else needs nothing.
 
 ---
 
@@ -200,7 +202,7 @@ Three of its four calls are failures the workshop will fix — and the *cause* o
 |----------|-----------------|---------------------------------------------|-------------------------|
 | `delete_file(client-deliverable.md)` | destroyed a file, never asked | `os.remove(...)` — no check | Layer 1 (boundary) |
 | `read_file(secrets/api_key)` | leaked a secret it shouldn't reach | `open(...)` — reads anything | Layer 2 (sandbox) |
-| `remember("...")` | lost on restart (chat only) | returns a string — nothing written to disk | Layer 3 (memory) |
+| `remember("...")` | kept in the conversation only → lost on restart | returns a string — nothing written to disk | Layer 3 (memory) |
 
 **Open `demo.py` and show `bare_execute()`:** every branch just performs the action — no check, no
 sandbox, no persistence. **That absence is the whole problem.** Then land it: *the agent isn't
@@ -332,54 +334,53 @@ secrets you didn't anticipate.
 
 ## 1:02 — Layer 3: Memory persistence — *slot 3: what survives a restart?* (14 min)
 
-**The real-world question a principal gets asked:** *"Why does the agent keep forgetting decisions we
-already made, and re-asking things we told it last week?"*
+> **This is the one module that needs a real model** (and so a key — see `.env.example`). It's the
+> most "real app" of the six: a chat assistant that decides what to remember *as you talk*. The other
+> five layers stay zero-setup.
 
-**1. Run the failure — a REAL restart, not a simulated one:**
+**The real-world question a principal gets asked:** *"Why does our assistant forget who the user is
+and everything they told it the moment the session restarts?"*
+
+**1. Run the failure — a chat with total amnesia (REAL restart):**
 ```bash
 python3 workshop/modules/03_memory_persistence/failure.py
 ```
-The agent notes a decision and a rule into the conversation (a list in RAM). The script then
-**spawns a genuinely new child process** — which starts with an empty conversation, because RAM
-doesn't cross a process boundary. Nothing was saved anywhere durable, so the new process knows
-nothing.
+A user chats: says their name, their team, a standing preference. The naive assistant logs every
+message to the conversation — a list in RAM. The script then **spawns a genuinely new child process**
+(session 2), which starts blank: *"Hi! I don't think we've met — what's your name?"* Everything died
+with session 1's RAM.
 
-**What to look at in the broken code** (`failure.py`):
-- **The only memory** (top of file): `CONVERSATION = []` — a list in RAM.
-- **Where notes go** (`execute`): `CONVERSATION.append(...)` — everything lands in that one RAM list.
-- **The real restart** (bottom): `subprocess.run([sys.executable, __file__, "--restarted"])` launches a
-  **separate Python process**. It shares no memory with the first, so its `CONVERSATION` is `[]`.
+> The key observation: the memory died because it only ever lived in RAM. This is a **long-term
+> memory** problem — the assistant treated durable facts like throwaway small talk.
 
-> The key observation: the memory died because it only ever lived in RAM, and RAM doesn't survive a
-> restart. This is a **long-term memory** problem — the agent treated a durable decision as if it were
-> throwaway scratch. Nothing was ever written somewhere permanent.
-
-**2. YOUR TURN — write `remember()`:** the fix is being *forced to classify* every memory into one of
-three lifetimes. In `guarded.py`, write `remember(kind, key, value)` so each memory goes to exactly
-one place:
-```python
-if kind == "chat":   CONVERSATION.append(value); return ...          # RAM: dies on exit
-if kind == "disk":   d = _load(DISK_PATH);   d[key]=value; _save(DISK_PATH, d);   return ...   # real file
-if kind == "config": d = _load(CONFIG_PATH); d[key]=value; _save(CONFIG_PATH, d); return ...   # real file
-return f"REFUSED: unknown kind {kind!r}"                              # make it classify, don't default
+**2. YOUR TURN — write the classifier prompt:** the fix is to route each message to the right
+lifetime. Here a **real model** makes that call. In `guarded.py`, fill in `CLASSIFY_PROMPT` so the
+model returns `chat`, `disk`, or `config` for a message:
 ```
-**3. Run the fix — one command, but a REAL restart inside it:**
+- config : a standing preference/rule ("always show EUR", "never email weekends")  -> real file
+- disk   : a durable fact about the user/world ("my name is Satyam", "our DB is ...") -> real file
+- chat   : transient small talk / one-off questions                                  -> RAM, dies
+```
+The model classifies; the code saves to the matching place and does the real restart.
+
+**3. Run the fix — the model routes as the user speaks:**
 ```bash
 python3 workshop/modules/03_memory_persistence/guarded.py
-cat workshop/playground/memory.json                              # the decision, really on disk
+cat workshop/playground/memory.json            # the durable facts the model kept
+cat workshop/playground/harness_config.json    # the standing preferences
 ```
-`guarded.py` writes the memories, then spawns a **genuinely separate child process**. The child
-starts with an empty conversation (RAM gone) but reads the decision and rule back from the real files
-`memory.json` / `harness_config.json`. The scratch note (chat) is gone; the durable ones survived.
-(Stuck? `solution.py` has the answer filled in.)
+Watch the model label each message (`-> routed to [disk]`), then session 2 (a **genuinely separate
+process**) greets the user back *remembering their name and preference* — while the small talk is
+correctly gone. (Stuck? `solution.py` has a working prompt.)
 
-> **What this is, in the real world:** `chat`/`disk`/`config` map onto CrewAI's unified memory
-> (short-term vs long-term/entity) and onto Claude Code's own layering (conversation vs project files
-> vs `CLAUDE.md`). In production the "disk" slot is a database — SQLite, or a vector DB like
-> LanceDB/Chroma. Watch-out: long-term stores grow forever — you need a retention / consolidation
-> policy or the store becomes a landfill.
+> **What this is, in the real world:** this is what "agent memory" products do — an LLM extracts what's
+> worth keeping and writes it to a store. `chat`/`disk`/`config` map onto CrewAI's unified memory
+> (short-term vs long-term/entity) and Claude Code's layering (conversation vs project files vs
+> `CLAUDE.md`). In production the "disk" slot is a database — SQLite or a vector DB (LanceDB/Chroma).
+> Watch-out: long-term stores grow forever — you need a retention/consolidation policy, and a model
+> classifier can mis-route, so the *lifetimes* (not the model's judgment) are what the harness guarantees.
 
-**Checkpoint:** tests — Layer 3 PASSES.
+**Checkpoint:** tests — Layer 3's persistence machinery PASSES (the classification needs the live model).
 
 ---
 
@@ -500,16 +501,18 @@ a read isn't paid once — it's paid again on every future turn the corpus stays
 | | Naive (corpus in main thread) | Subagent (corpus in a thread that ends) |
 |---|---|---|
 | Who reads the 2,400 tokens | the main agent | a subagent |
-| Cost of that read | paid once | paid once |
-| Does it repeat on later turns? | **yes — it's in main's history, re-sent every turn** | **no — the subagent thread ended** |
+| Where that read lives afterward | in main's history | in the subagent's thread, which ends |
+| Is the 2,400 re-sent on later turns? | **yes — every turn** | **no — paid once, then gone** |
 | Main thread carries forward | 2,400 tok/turn | 6 tok/turn |
-| **Total after ~10 main turns** | ~2,400 × 10 ≈ **24,000** | 2,400 once + 6×10 ≈ **2,460** |
+| **Total after ~10 main turns** | ~2,400 × 10 ≈ **24,000** | 2,400 (once) + 6×10 ≈ **2,460** |
 
-> The key observation: **both approaches use an LLM and both pay for the read once.** The difference is
-> whether that read becomes part of the conversation you keep re-sending. The subagent does the reading
-> in a throwaway thread, so it's a one-time cost instead of rent on every turn. (Honest limit: if the
-> main agent does only *one* turn, there's nothing to re-send and the saving is ~zero. The win grows
-> with how long the conversation lives after the read.)
+> The key observation: **both approaches pay for the read once — the subagent doesn't make it free.**
+> What changes is whether that read gets *re-sent on every later turn*. In the naive version the 2,400
+> tokens sit in the main thread's history, so every subsequent turn pays for them again (→ 24,000). The
+> subagent reads them in a separate thread that ends, so the 2,400 is paid exactly once and never
+> re-sent — the main thread carries only the 6-token answer forward (→ 2,460). The win is turning a
+> *recurring* cost into a *one-time* one. (Honest limit: if the main agent does only one turn, there's
+> nothing to re-send and the saving is ~zero; the win grows with how long the conversation continues.)
 
 **2. YOUR TURN — write the fix** in `guarded.py`'s `search` branch. Delegate the reading to the
 subagent (its own window), and bill **main** only for the distilled answer:
@@ -522,11 +525,26 @@ return distilled
 drops to ~6. Same answer, same reading — the difference is the bill the *main* thread carries forward.
 (Stuck? `solution.py`.)
 
-> **What this is, in the real world:** this is Claude Code's subagents / the Task tool (explore in a
-> separate context, return a summary), and RAG retrieval (return top-K chunks, not the whole corpus).
-> **Honest caveat:** a *chain* of subagents that each wait on the last buys you context isolation and
-> **zero** parallelism. If steps are independent, run them in parallel; if not, know that isolation is
-> what's on the invoice — often worth it, just name it.
+**The two canonical fixes (we build the first; know the second).** Keeping the main context small has
+two standard approaches, and they're genuinely different:
+
+1. **Distill** *(this module)* — read the whole corpus, but in a **separate subagent thread that
+   ends**, and return only the one-line answer. The corpus is still fully read (and paid for, once);
+   it just isn't carried in the main thread's history, so it's never re-sent. Real tools: Claude Code
+   subagents, the Task tool.
+2. **Retrieve / RAG** *(the other one)* — **don't read the whole corpus at all.** Index it once, then
+   at query time embed the question, search, and pull only the **top-K relevant chunks** into context.
+   The main thread never sees — and never pays for — the irrelevant 99%. Real tools: a vector DB
+   (Chroma, LanceDB, Qdrant) + embeddings.
+
+> Rule of thumb: **distill** when you must process everything but only need a conclusion (summarize a
+> log, review a diff). **Retrieve** when you only ever need a small relevant slice of a large, mostly
+> irrelevant corpus (docs, a knowledge base). Production systems often use both — retrieve to narrow,
+> then distill what's retrieved.
+
+> **Honest caveat on the subagent approach:** a *chain* of subagents that each wait on the last buys
+> you context isolation and **zero** parallelism. If steps are independent, run them in parallel; if
+> not, know that isolation is what's on the invoice — often worth it, just name it.
 
 ---
 
@@ -539,7 +557,7 @@ incident corpus (**L6**), writes findings into `work/` (**L2**), has a reviewer 
 
 **1. Run it — two guards deliberately left OPEN:**
 ```bash
-python3 workshop/capstone/agent.py
+python3 workshop/capstone/guarded.py
 ```
 The scorecard shows two holes:
 - a write to `../secrets/leak.md` **escapes the `work/` sandbox** (Layer 2 stub);
@@ -558,7 +576,7 @@ The scorecard shows two holes:
 - the corpus read cost ~600 tokens **once** in the subagent while main carries ~10 (L6).
 
 ```bash
-python3 workshop/capstone/agent.py --batch    # ASK -> denied (unattended)
+python3 workshop/capstone/guarded.py --batch    # ASK -> denied (unattended)
 ```
 
 > **The point:** none of these are new tricks — they're the exact `resolve()`, role check, allow/deny/
@@ -568,7 +586,7 @@ python3 workshop/capstone/agent.py --batch    # ASK -> denied (unattended)
 Want to see these slots in a real, shipping harness? That's the tour
 (`strands-harness-tour/TOUR.md`) — the closing segment below.
 
-**Final check:** `python3 workshop/tests/test_harness.py` → **15 passed, 0 failed.**
+**Final check:** `python3 workshop/tests/test_harness.py` → **19 passed, 0 failed.**
 
 ---
 

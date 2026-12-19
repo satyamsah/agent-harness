@@ -68,9 +68,16 @@ def run():
     print("\nLAYER 3 -- memory persistence")
     s = load("workshop/modules/03_memory_persistence/solution.py")
     reset_playground()
-    s.remember("disk", "decision", "all timestamps in UTC")
-    s.CONVERSATION.clear()
-    check("disk memory survives a restart", s._load(s.DISK_PATH).get("decision") == "all timestamps in UTC")
+    # The classifier needs a real model (this is the one non-zero-setup module),
+    # so test the deterministic persistence machinery directly: a 'disk' save must
+    # survive into a fresh read, a 'chat' save must not.
+    s.save("disk", "my name is Satyam")
+    s.save("config", "always use EUR")
+    s.save("chat", "hello there")
+    s.CONVERSATION.clear()                       # the restart: RAM is wiped
+    check("disk memory survives a restart", "my name is Satyam" in s._load(s.DISK_PATH))
+    check("config memory survives a restart", "always use EUR" in s._load(s.CONFIG_PATH))
+    check("chat memory does NOT survive a restart", s.CONVERSATION == [])
 
     print("\nLAYER 4 -- verification loops")
     s = load("workshop/modules/04_verification_loops/solution.py")

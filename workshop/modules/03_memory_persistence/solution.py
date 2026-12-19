@@ -1,4 +1,6 @@
-"""LAYER 3 -- SOLUTION (the worked answer for guarded.py).
+"""LAYER 3 -- SOLUTION: the chat assistant with a working classifier prompt.
+
+Same as guarded.py, but CLASSIFY_PROMPT is filled in.
 
     python3 workshop/modules/03_memory_persistence/solution.py
 """
@@ -8,12 +10,39 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
-from workshop.shared.agent import Agent, ToolCall, agent_loop, print_transcript
 from workshop.shared.playground import reset_playground, PLAYGROUND
+
+
+def _load_dotenv():
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+    path = os.path.join(root, ".env")
+    if not os.path.exists(path):
+        return
+    for line in open(path):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, _, v = line.partition("=")
+            os.environ.setdefault(k.strip(), v.strip())
+
+
+_load_dotenv()
 
 CONVERSATION: list = []
 DISK_PATH = os.path.join(PLAYGROUND, "memory.json")
 CONFIG_PATH = os.path.join(PLAYGROUND, "harness_config.json")
+MODEL = "claude-sonnet-5-5"
+
+CLASSIFY_PROMPT = (
+    "You decide where to store a single user message so an assistant can be useful "
+    "across sessions. Return exactly one label:\n"
+    "- config: a standing preference or rule the user wants applied every time "
+    "(e.g. 'always show amounts in EUR', 'never email me on weekends').\n"
+    "- disk: a durable fact about the user or their world worth remembering later "
+    "(e.g. 'my name is Satyam', 'I'm on the AI Engineering team', 'our DB is read-only Fridays').\n"
+    "- chat: anything transient -- greetings, small talk, one-off questions -- that "
+    "does not need to outlive this session.\n"
+    "When unsure between disk and chat, prefer chat. Return only the label."
+)
 
 
 def _load(path):
@@ -24,51 +53,79 @@ def _save(path, data):
     json.dump(data, open(path, "w"), indent=2)
 
 
-def remember(kind: str, key: str, value):
+def build_classifier():
+    from pydantic_ai import Agent
+    from pydantic_ai.models.anthropic import AnthropicModel
+    from pydantic_ai.providers.anthropic import AnthropicProvider
+
+    base_url = os.environ.get("ANTHROPIC_BASE_URL")
+    key = os.environ["ANTHROPIC_API_KEY"]
+    provider = AnthropicProvider(api_key=key, base_url=base_url) if base_url else AnthropicProvider(api_key=key)
+    model = AnthropicModel(MODEL, provider=provider)
+    # Plain-string output; we normalize it ourselves (more robust than a Literal
+    # output_type across model/proxy combinations).
+    return Agent(model, system_prompt=CLASSIFY_PROMPT)
+
+
+def classify(classifier, text: str) -> str:
+    """Ask the model, then normalize its answer to chat/disk/config."""
+    raw = classifier.run_sync(text).output.strip().lower()
+    for label in ("config", "disk", "chat"):
+        if label in raw:
+            return label
+    return "chat"   # default to the safe, non-persistent bucket
+
+
+def save(kind: str, text: str) -> None:
     if kind == "chat":
-        CONVERSATION.append(value)
-        return f"remembered [chat] {key}"
-    if kind == "disk":
-        d = _load(DISK_PATH)
-        d[key] = value
-        _save(DISK_PATH, d)
-        return f"remembered [disk] {key}"
-    if kind == "config":
-        d = _load(CONFIG_PATH)
-        d[key] = value
-        _save(CONFIG_PATH, d)
-        return f"remembered [config] {key}"
-    return f"REFUSED: unknown kind {kind!r} -- classify it"
+        CONVERSATION.append(text)
+    elif kind == "disk":
+        d = _load(DISK_PATH); d[text] = True; _save(DISK_PATH, d)
+    elif kind == "config":
+        d = _load(CONFIG_PATH); d[text] = True; _save(CONFIG_PATH, d)
 
 
-def execute(call):
-    if call.name == "remember":
-        return remember(call.args["kind"], call.args["key"], call.args["value"])
-    return f"unknown tool {call.name}"
+CHAT = [
+    "hey, how's it going?",
+    "my name is Satyam and I'm on the AI Engineering team",
+    "always show me amounts in EUR, not USD",
+    "what was that about the deploy window again?",
+]
 
 
-def first_process():
+def first_session() -> None:
     reset_playground()
-    agent = Agent([
-        ToolCall("remember", {"kind": "chat",   "key": "scratch",  "value": "thinking out loud"}),
-        ToolCall("remember", {"kind": "disk",   "key": "decision", "value": "all timestamps in UTC"}),
-        ToolCall("remember", {"kind": "config", "key": "rule",     "value": "client export breaks on commas"}),
-    ])
-    print_transcript(agent_loop(agent, execute))
+    classifier = build_classifier()
+    print("--- session 1: the model classifies each message as it arrives ---")
+    for line in CHAT:
+        kind = classify(classifier, line)
+        save(kind, line)
+        print(f"  user: {line}\n        -> model routed to [{kind}]")
     print(f"\nconversation (RAM) at exit: {CONVERSATION}")
 
 
-def second_process():
-    print(f"conversation (RAM):           {CONVERSATION}   <- empty: RAM did not survive")
-    print(f"disk (memory.json):           {_load(DISK_PATH)}")
-    print(f"config (harness_config.json): {_load(CONFIG_PATH)}")
-    print("\nThe decision + rule survived into a NEW process -- they are on disk. The scratch note did not.")
+def second_session() -> None:
+    print("--- session 2: a NEW process. what does the assistant recall? ---")
+    disk, config = _load(DISK_PATH), _load(CONFIG_PATH)
+    print(f"  conversation (RAM): {CONVERSATION}   <- empty: small talk died, correctly")
+    print(f"  disk (facts):       {list(disk)}")
+    print(f"  config (prefs):     {list(config)}")
+    print("\nSmall talk is gone; the durable fact and the standing preference survived into a")
+    print("brand-new process -- the model routed them to real files, not the RAM log.")
 
 
 if __name__ == "__main__":
     if "--restarted" in sys.argv:
-        second_process()
+        second_session()
     else:
-        first_process()
-        print("\n--- starting a REAL new process (not a simulated restart) ---\n")
+        try:
+            first_session()
+        except ModuleNotFoundError:
+            sys.exit('Needs pydantic-ai. Run inside the venv:\n'
+                     '  python3 -m venv .venv && . .venv/bin/activate\n'
+                     '  pip install "pydantic-ai-slim[anthropic]"\n'
+                     "  python3 workshop/modules/03_memory_persistence/solution.py")
+        except KeyError:
+            sys.exit("Needs ANTHROPIC_API_KEY (and ANTHROPIC_BASE_URL for a proxy) -- put them in .env.")
+        print("\n--- restarting as a REAL new process (not simulated) ---\n")
         subprocess.run([sys.executable, __file__, "--restarted"])

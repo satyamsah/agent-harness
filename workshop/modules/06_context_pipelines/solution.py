@@ -42,9 +42,10 @@ def execute(call):
 if __name__ == "__main__":
     agent = Agent([ToolCall("search", {"q": "deploy window?"})])
     print_transcript(agent_loop(agent, execute))
-    print(f"\nsubagent-context tokens (one-time, thrown away): {subagent_tokens}")
+    print(f"\nsubagent-context tokens (paid once, then not re-sent): {subagent_tokens}")
     print(f"main-context tokens per turn (carried):          {main_tokens}")
     for turns in (1, 10):
         total = subagent_tokens + main_tokens * turns   # one-time read + carried answer
         print(f"  total after {turns:>2} main turns: {total:>6} tokens  (~{dollars(total)})")
-    print("The 2,400-token read happened ONCE in a throwaway thread; main carries only the answer.")
+    print("The 2,400-token read is paid ONCE (the subagent thread ends); main carries only the answer,")
+    print("so later turns re-send 6 tokens, not 2,400. Recurring cost -> one-time cost.")

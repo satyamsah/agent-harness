@@ -34,7 +34,7 @@ CORPUS = {
 
 RATE_PER_1M = 3.00
 main_tokens = 0       # carried for the rest of the session -- expensive
-subagent_tokens = 0   # lives in a throwaway window -- cheap
+subagent_tokens = 0   # read once in a thread that ends -- never re-sent
 
 
 def dollars(tokens: int) -> str:
@@ -66,7 +66,7 @@ def execute(call):
 if __name__ == "__main__":
     agent = Agent([ToolCall("search", {"q": "deploy window?"})])
     print_transcript(agent_loop(agent, execute))
-    print(f"\nsubagent-context tokens (throwaway): {subagent_tokens}")
+    print(f"\nsubagent-context tokens (read once, not re-sent): {subagent_tokens}")
     print(f"main-context tokens (carried):       {main_tokens}  (~{dollars(main_tokens)} this turn)")
     if main_tokens < 100:
         print("main context paid for a handful of tokens, not the whole corpus -- your fix works.")
