@@ -16,6 +16,13 @@ layers first, then this.
 > they won't execute here. The tour is *read the code and map it to your layers*.
 > Comment/uncomment is fine for making a point on screen, but don't expect it to
 > run — these are interconnected modules, not standalone toys.
+>
+> **Heads-up for coding-agent users.** This folder keeps Strands' own
+> `AGENTS.md` / `CLAUDE.md` files (they're part of what you tour — how a real
+> project instructs AI agents). A coding agent opened in this repo may auto-load
+> them as context. They describe *Strands'* contributor process, not this
+> workshop — ignore them for workshop work, or rename them to `*.md.txt` if they
+> get in the way.
 
 ---
 

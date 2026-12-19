@@ -11,15 +11,58 @@ further reading, not covered here.)
 
 ---
 
+## First: what is an agent? What is a harness?
+
+Before anything else, two definitions — because the whole workshop rests on them.
+
+**An agent is a model in a loop that can call tools.** That's it. You give a model some tools, and
+instead of answering once, it runs in a loop: decide a tool call, run it, feed the result back,
+decide again — until it's done. The loop is about six lines:
+
+```python
+while agent.turns < max_turns:
+    call = agent.next_call(observations)   # the MODEL decides what to do
+    result = execute(call)                 # the tool actually runs
+    observations.append(result)            # the result goes back to the model
+```
+
+That's the entire agent. The model is the brain; the loop just keeps asking it "what next?" **It is
+not the interesting part** — and it's not where things go wrong.
+
+**A harness is everything you put around that loop to control it.** A bare agent can call any tool
+with any argument: it can delete the wrong file, read a secret, forget what it decided, spend a
+fortune — because *nothing sits between the model's decision and the real effect.* The harness is
+that something. It's the code that answers, on every single tool call, six questions:
+
+```
+          +---------------- THE HARNESS ----------------+
+          |                                             |
+ MODEL -->|  1. what may it DO?        (boundary)       |--> TOOLS
+ (decides |  2. what can it REACH?     (sandbox)        |    (real
+  a call) |  3. what does it REMEMBER? (memory)         |     effects:
+          |  4. who CHECKS it?         (verification)   |     files,
+          |  5. when is it UNSURE?     (approval)       |     money,
+          |  6. what does it SEE/COST? (context)        |     actions)
+          |                                             |
+          +---------------------------------------------+
+                   it all lives in execute(call)
+```
+
+> **A harness is the code between the model's decision and the real effect — the questions you answer
+> about every tool call.** The workshop builds these six slots one at a time.
+
+**The core idea, in one line:** a rule in a *prompt* is a bet the model remembers it under pressure;
+a rule in *code* runs on every call, including the ones where the model forgot. The gap between a
+rule you *state* and a rule you *enforce* is the harness.
+
+---
+
 ## Who this is for & what you'll leave with
 
-Engineers who have shipped at least one agent and watched it do something they didn't sanction.
-By the end you will have **run, broken, and fixed** all six harness layers and composed them into
-one production-shaped agent — and you'll have a checklist you can apply to your own agents on Monday.
-
-**The core idea, once:** a rule in a *prompt* is a bet the model remembers it under pressure.
-A rule in *code* runs on every call, including the ones where the model forgot. The gap between
-a rule you *state* and a rule you *enforce* is the harness.
+Engineers who have shipped at least one agent (or are about to) and want it to stop doing things they
+didn't sanction. By the end you will have **run, broken, and fixed** all six harness layers and
+composed them into one production-shaped agent — then toured a real shipping harness and found the
+same six slots in it. You'll leave with a checklist you can apply to your own agents on Monday.
 
 ---
 
@@ -48,10 +91,10 @@ Two reasons it's done this way:
   "guard off → guard on" difference would be a lucky sample rather than a demonstration. A fixed
   script makes the harness the *only* variable between the two runs.
 
-To see this proven, the **bonus** (`workshop/bonus/real_framework.py`) drives a real Claude model
-through a production framework (`pydantic-ai`) — the same harness slots, enforced on a live model's
-output. The stub makes the teaching reproducible; the bonus shows the patterns are real. The harness
-is the product; the model is interchangeable.
+To see these patterns in real, shipping code, tour `strands-harness-tour/` — the Strands harness
+(AWS, Apache-2.0) in three languages, with the same slots you build here. The stub makes the teaching
+reproducible; the tour shows the patterns are real. The harness is the product; the model is
+interchangeable.
 
 
 ---
@@ -66,65 +109,32 @@ python3 --version                       # 3.8 or newer
 python3 workshop/tests/test_harness.py  # should print "15 passed, 0 failed"
 ```
 
-If that prints a passing line, the whole room is ready. The 5 "skipped" are the exercises
-you haven't done yet — they turn into passes as you go.
+If that prints `15 passed, 0 failed`, the whole room is ready — that runs the solved versions to
+confirm the repo is sound. During the workshop, each module self-reports whether your fix worked.
 
-> **Facilitator tip:** project the output of `test_harness.py`. Re-run it after each module so the
-> room watches `skipped` count down to zero. It's the workshop's progress bar.
+> **Facilitator tip:** each layer's `guarded.py` self-reports whether your fix worked (e.g.
+> "client-deliverable.md SURVIVED — your rule works" vs "do STEP 2"). That per-module feedback is the
+> room's progress signal; `test_harness.py` is your own pre-flight that the whole repo is sound.
 
-**Optional (only for the `bonus/` real-model demo):** `pip install "pydantic-ai-slim[anthropic]"` and
-an `ANTHROPIC_API_KEY` (see `workshop/bonus/README.md`). Skippable entirely — the core workshop needs
-neither.
+**That's the entire setup.** No pip, no API key, no accounts — the whole workshop runs on stock
+Python 3.8+.
 
 ---
 
-## Module 0 — What *is* an agent harness? (build the concept first)
+## Module 0 — see the bare agent fail (then we build the harness)
 
-Everything below only makes sense once the room can answer one question: *what is a harness?*
-We build that from zero before touching a single layer. Run it:
+You've read what an agent and a harness are (top of this doc). Module 0 makes it concrete: run a
+bare agent — a loop with *no* harness — and watch it misbehave on real files.
 
 ```bash
 python3 workshop/modules/00_what_is_a_harness/demo.py
+ls workshop/playground          # the agent really deleted client-deliverable.md
 ```
 
-It walks three beats:
-
-**Beat 1 — Here is an agent. That's the whole thing.** A model, in a loop, picks a tool call and
-sees the result. ~6 lines (`workshop/shared/agent.py`). *It is not the interesting part.*
-
-```python
-while agent.turns < max_turns:
-    call = agent.next_call(observations)   # the model decides
-    result = execute(call)                 # the tool runs
-    observations.append(result)            # the result goes back
-```
-
-**Beat 2 — The same agent, with nothing around it.** Let it run free and it deletes the deliverable,
-reads a secret, and forgets a decision on restart — and *nothing objects*. The agent isn't dangerous
-because it's smart; it's dangerous because **there is nothing around the loop.**
-
-**Beat 3 — Everything you add around the loop is the harness.** This is the definition the room
-leaves with:
-
-```
-          +--------------- THE HARNESS ---------------+
-          |                                           |
- MODEL -->|  1. what may it DO?        (boundary)     |--> TOOLS
- (picks   |  2. what can it REACH?     (sandbox)      |    (real
-  a call) |  3. what does it REMEMBER? (memory)       |     effects)
-          |  4. who CHECKS it?         (verification) |
-          |  5. what does it SEE/COST? (context)      |
-          |                                           |
-          +-------------------------------------------+
-                   it all lives in execute(call)
-```
-
-> **A harness is the code between the model's decision and the real effect — the questions you answer
-> about every tool call.** Each of the layers below fills one slot in this diagram, moving that
-> question out of a *prompt* (a hope) and into *code* (a guarantee).
-
-From here on, every layer opens by pointing at this diagram: **"we are filling slot N."** The
-layers are not isolated tricks — they are the parts of one harness, built one at a time.
+The bare agent deletes the client deliverable, reads a real secret, and keeps a note only in the
+conversation — and **nothing objects**, because there's nothing around the loop. That "nothing
+objects" is the gap the six layers fill. From here on, every layer opens by pointing at the six-slot
+diagram above: **"we are filling slot N."**
 
 ---
 
@@ -574,9 +584,8 @@ python3 workshop/capstone/agent.py --batch    # ASK -> denied (unattended)
 > ask gate, disk memory, and subagent distillation from the six layers, composed into one agent on the
 > real filesystem. The harness is the sum of its slots.
 
-Want to prove the harness patterns aren't tied to the scripted model? That's what the **bonus**
-(`workshop/bonus/real_framework.py`) is for — a real Claude model through a production framework. It's
-the next section's closer, not part of the capstone.
+Want to see these slots in a real, shipping harness? That's the tour
+(`strands-harness-tour/TOUR.md`) — the closing segment below.
 
 **Final check:** `python3 workshop/tests/test_harness.py` → **15 passed, 0 failed.**
 
@@ -593,20 +602,17 @@ sentence in a prompt?* **Any box you can't tick with a file path is a rule you'r
 - [ ] **Verification** — is "who may change this" enforced by role/capability, not by trust?
 - [ ] **Context** — does an expensive read happen in a window you throw away?
 
-**Optional "this is real" closer** (`workshop/bonus/real_framework.py`): if there's time, run the
-bonus — a real Claude model triaging an incident through `pydantic-ai`, with the harness validating
-its output (L4), routing its tool call (L1), and counting real tokens (L6). Needs
-`pip install "pydantic-ai-slim[anthropic]"` + an API key (the only non-zero-setup piece) — the
-facilitator runs it live, and students who set it up can run it too; with no key it falls back to an
-offline stand-in. See also `third_party/` for real harness source mapped to each layer.
-
-**Optional "read real production code" segment** (`docs/reading-a-real-harness.md`): a guided read of
-a shipping harness (`strands-agents/harness-sdk`, AWS) against the six layers — the `..` check you
-wrote is in its `file_tools.py`, your allow/deny/ask is its `interventions.py`, your subagent is its
-`subagent.py` (plus a `max_depth` guard). The doc lists five production concerns the toys leave out
-(enforcement spread across seams, capability-removal, recursion guards, policy-as-code approvals, an
-OS-level sandbox). Use it to bridge "I built the toy" → "I can read the real thing and know what I'm
-looking at."
+**The "this is real" closer — a tour of a shipping harness** (`strands-harness-tour/`, with
+`TOUR.md`). After the six layers, walk a real production harness (`strands-agents/harness-sdk`, AWS,
+Apache-2.0) and find your own layers in it: the `..` check you wrote is in its `file_tools.py`, your
+allow/deny/ask is its `interventions.py`, your context-distilling subagent is its `subagent.py` (plus
+a `max_depth` recursion guard). The opener lands the whole workshop in one screen — `ls` the Python,
+Rust, and TypeScript ports side by side and the *same* files (`sandbox`, `memory`, `interventions`…)
+appear in all three: the harness's concerns are universal, not a teaching device. `TOUR.md` has a
+stop-by-stop script; `docs/reading-a-real-harness.md` has the written findings, including five
+production concerns the toys deliberately leave out (enforcement spread across seams,
+capability-removal, recursion guards, policy-as-code approvals, an OS-level sandbox). This is the
+bridge from "I built the toy" → "I can read the real thing and know what I'm looking at."
 
 **The caveats (say these — intellectual honesty is the point).** From article 1:
 1. None of the harness-isolation studies are peer-reviewed yet — re-run comparisons on *your* tasks.

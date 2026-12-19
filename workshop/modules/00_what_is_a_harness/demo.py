@@ -4,8 +4,9 @@ This runs an agent with no harness around it, against real files in
 `workshop/playground/`. You watch a real file get deleted and a real secret
 get read -- confirm it yourself with `ls` and `cat` on the printed path.
 
-The CONCEPT (what a harness is, the diagram, why it matters) lives in the
-README, Module 0. This file is just the thing that actually runs.
+The CONCEPT (what an agent is, what a harness is, the six-slot diagram) lives at
+the top of the README. This file is just the thing that actually runs: a bare
+agent, no harness, so you watch the failures the six layers will fix.
 
     python3 workshop/modules/00_what_is_a_harness/demo.py
 

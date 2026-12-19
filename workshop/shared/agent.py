@@ -13,9 +13,8 @@ never made the call. By replaying a FIXED sequence of tool calls, the only
 variable between the "guard off" and "guard on" runs is the harness. The lesson
 becomes reproducible instead of anecdotal.
 
-The bonus (`workshop/bonus/real_framework.py`) drives a real Claude model through
-a production framework, showing the same harness patterns are not tied to this
-scripted stub.
+To see these patterns in a real, shipping harness, tour `strands-harness-tour/`
+(the Strands harness, AWS) with `strands-harness-tour/TOUR.md`.
 
     while agent.turns < max_turns:        # <- the whole agent is ~6 lines
         call = agent.next_call(obs)
@@ -52,8 +51,8 @@ class Agent:
     A real model decides the next call from the observations so far. This one
     ignores the observations and reads from a list, which is exactly what makes
     the workshop reproducible. The `agent_loop` below does not know or care
-    which kind it is driving -- see `workshop/bonus/real_framework.py` for a real
-    model driving a production framework instead.
+    which kind it is driving -- see `strands-harness-tour/` for how a real,
+    shipping harness structures the same concerns.
 
     `system_prompt` models the real contract honestly: a real model IS given the
     system prompt and usually obeys it. This stub is handed the same prompt and

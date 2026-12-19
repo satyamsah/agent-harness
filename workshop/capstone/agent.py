@@ -30,7 +30,7 @@ close them -- reusing exactly what you wrote in Layers 2 and 5.
 
   python3 workshop/capstone/agent.py --batch    # ASK -> denied (no human watching)
 
-(To see a real model drive a harness, use the bonus: workshop/bonus/real_framework.py.)
+(To see these layers in a real shipping harness, tour strands-harness-tour/.)
 """
 import os
 import sys

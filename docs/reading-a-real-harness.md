@@ -5,14 +5,15 @@ the Strands team at AWS, Apache-2.0) against the six layers this workshop builds
 by hand. The point: every slot you built as a toy exists in real code — and the
 real version adds production concerns the toy leaves out.
 
-> **Where to read along.** The full repo is cloned locally at
-> `../harness-reference-repo/harness-sdk/` (gitignored, not pushed). Paths below
-> are under `harness-py/src/strands_harness/`. A few key files are also vendored
-> in this repo under `third_party/` — see note at the end.
+> **Where to read along.** The harness source is in this repo under
+> `strands-harness-tour/` (Python, Rust, and TypeScript ports). Paths below are
+> under `strands-harness-tour/harness-py/src/strands_harness/`. For a stop-by-stop
+> presenting order, see `strands-harness-tour/TOUR.md`; this doc is the written
+> findings behind it.
 >
-> This is a **reading** exercise, not a run. The SDK needs an API key and AWS
-> wiring; the goal is to read how it's structured, not to execute it. To *run* a
-> real framework, use `workshop/bonus/real_framework.py` (pydantic-ai).
+> This is a **reading** exercise, not a run. The code imports the Strands SDK
+> (not included) and needs a key/AWS wiring; the goal is to read how it's
+> structured, not to execute it.
 
 ---
 
@@ -147,8 +148,7 @@ workshop taught the questions; this is what the answers look like at scale.
 
 ## Provenance
 
-`strands-agents/harness-sdk` is Apache-2.0. The full clone is local-only
-(`../harness-reference-repo/`, gitignored). A few representative files are *not*
-vendored into this repo (we vendor only `pydantic-ai` under `third_party/`);
-read the Strands files in the local clone or upstream:
+`strands-agents/harness-sdk` is Apache-2.0. The harness source (all three
+language ports) is in `strands-harness-tour/` with its LICENSE/NOTICE kept; the
+underlying SDK, docs site, and git history are not copied. Full repo:
 <https://github.com/strands-agents/harness-sdk>.
