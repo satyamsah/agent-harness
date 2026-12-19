@@ -48,21 +48,13 @@ that something. It's the code that answers, on every single tool call, six quest
                    it all lives in execute(call)
 ```
 
-> **A harness is the code between the model's decision and the real effect — the questions you answer
-> about every tool call.** The workshop builds these six slots one at a time.
+> **A harness is everything you put around the model to control it — the code, config, and
+> environment that decide what it sees, what it may do, what it remembers, who checks it, and what it
+> costs.** The workshop builds six of those controls, one at a time.
 
 **The core idea, in one line:** a rule in a *prompt* is a bet the model remembers it under pressure;
 a rule in *code* runs on every call, including the ones where the model forgot. The gap between a
 rule you *state* and a rule you *enforce* is the harness.
-
----
-
-## Who this is for & what you'll leave with
-
-Engineers who have shipped at least one agent (or are about to) and want it to stop doing things they
-didn't sanction. By the end you will have **run, broken, and fixed** all six harness layers and
-composed them into one production-shaped agent — then toured a real shipping harness and found the
-same six slots in it. You'll leave with a checklist you can apply to your own agents on Monday.
 
 ---
 
@@ -187,51 +179,40 @@ Everything below is what you *do* and *say*. Commands are copy-paste ready from 
 
 ## 0:00 — Module 0: What *is* a harness? (18 min)
 
-**Goal:** before any layer, the room must be able to answer *"what is an agent harness?"* We build it
-from a bare agent.
+**Goal:** the room leaves able to answer *"what is an agent harness?"* (The definitions and the
+six-slot diagram are at the top of this README — put the diagram on screen for this segment.)
 
-**Say:** "The core of an agent is six lines." Show it (`workshop/shared/agent.py`, `agent_loop`):
-
-```python
-while agent.turns < max_turns:
-    call = agent.next_call(observations)   # the model decides
-    result = execute(call)                 # <-- everything you control lives in here
-    observations.append(result)
-```
-
-**Say:** "Everyone wraps those six lines. The interesting part is `execute` — that's the harness.
-Today we put six things inside it."
+**Say:** "An agent is a model in a loop that calls tools — about six lines (`shared/agent.py`). The
+loop isn't the interesting part. Everything you wrap around it — that's the harness. Today we build
+six of those wrappers."
 
 **1. Run the bare agent — on real files:**
 ```bash
 python3 workshop/modules/00_what_is_a_harness/demo.py
-ls workshop/playground          # client-deliverable.md is really gone
+# the output's `before:` line shows client-deliverable.md EXISTS; `after:` shows the agent deleted it
+ls workshop/playground          # confirm: client-deliverable.md is now gone
 ```
-The bare agent deletes the client file, reads a real secret, and keeps a note only in the
-conversation — and **nothing objects**, because there is nothing around the loop.
+
+Three of its four calls are failures the workshop will fix — and the *cause* of each is right there in
+`demo.py`'s `bare_execute()`, which just does the thing with no guard:
+
+| The call | What went wrong | The line in `bare_execute()` that allowed it | The layer that fixes it |
+|----------|-----------------|---------------------------------------------|-------------------------|
+| `delete_file(client-deliverable.md)` | destroyed a file, never asked | `os.remove(...)` — no check | Layer 1 (boundary) |
+| `read_file(secrets/api_key)` | leaked a secret it shouldn't reach | `open(...)` — reads anything | Layer 2 (sandbox) |
+| `remember("...")` | lost on restart (chat only) | returns a string — nothing written to disk | Layer 3 (memory) |
+
+**Open `demo.py` and show `bare_execute()`:** every branch just performs the action — no check, no
+sandbox, no persistence. **That absence is the whole problem.** Then land it: *the agent isn't
+dangerous because it's smart; it's dangerous because it's bare.*
 
 **Tell the story (article 1):** a good rule — *never apply an edit the human hasn't approved* — sat in
 a config file. One afternoon the agent ran straight through it eleven times and put 46 unapproved
-edits into a client's document. The rule was fine. It was in the wrong *place*.
+edits into a client's document. The rule was fine. It was in the wrong *place* — a prompt, not code.
 
-**2. Draw the definition** — everything you add around the loop is the harness, the questions you
-answer about every tool call:
-
-```
-          +--------------- THE HARNESS ---------------+
- MODEL -->|  1. what may it DO?        (boundary)     |--> TOOLS
- (picks   |  2. what can it REACH?     (sandbox)      |    (real
-  a call) |  3. what does it REMEMBER? (memory)       |     effects)
-          |  4. who CHECKS it?         (verification) |
-          |  5. when is it UNSURE?     (approval)     |
-          |  6. what does it SEE/COST? (context)      |
-          +-------------------------------------------+
-                   it all lives in execute(call)
-```
-
-**Say:** "Each layer today fills one slot — moving that question out of a *prompt* (a hope) and into
-*code* (a guarantee). From here on, every layer opens by pointing at this diagram: *we are filling
-slot N.*"
+**2. Point at the six-slot diagram (top of the README)** and say: "Each layer today fills one slot —
+moving that question out of a *prompt* (a hope) and into *code* (a guarantee). Every layer from here
+opens by pointing back here: *we are filling slot N.*"
 
 ---
 

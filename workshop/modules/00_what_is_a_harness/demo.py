@@ -53,4 +53,4 @@ if __name__ == "__main__":
     print_transcript(agent_loop(agent, bare_execute))
 
     print(f"\nafter:      {list_playground()}")
-    print("client-deliverable.md is really gone -- check with: ls workshop/playground")
+    print("(the README walks through what went wrong in each line, and why)")
